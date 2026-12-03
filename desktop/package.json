@@ -1,0 +1,42 @@
+{
+  "name": "futuregen-flix",
+  "productName": "FutureGen Flix",
+  "version": "1.0.0",
+  "description": "Netflix-style player for Circle Network FTP movies and series",
+  "author": "Md Mishkatullah (FutureGen Academy)",
+  "license": "UNLICENSED",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.futuregen.flix",
+    "productName": "FutureGen Flix",
+    "copyright": "Md Mishkatullah, FutureGen Academy",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "src/**/*", "build/icon.png"],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "FutureGen Flix",
+      "artifactName": "FutureGenFlix-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "FutureGenFlix-Portable-${version}.${ext}"
+    }
+  }
+}

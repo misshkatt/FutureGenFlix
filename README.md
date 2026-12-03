@@ -31,3 +31,11 @@ Open this folder in Android Studio, then *Build → Build APK(s)*.
 
 Signing key: `app/futuregen.jks` (password `futuregen123`). Keep this same file so future
 updates install over the old version.
+
+## Windows PC version (`desktop/`)
+The same app for Windows, built with Electron. Every push to `desktop/` builds two files in **Releases**:
+- `FutureGenFlix-Setup-x.y.z.exe` installs the app with desktop and Start menu shortcuts
+- `FutureGenFlix-Portable-x.y.z.exe` runs without installing
+
+Keyboard: Space play/pause, ←/→ 10s, ↑/↓ volume, F fullscreen, M mute, N next episode, A audio, S subtitles, Esc back.
+For files whose audio or video format the built-in player can't decode, install VLC: the app opens them in VLC with one click.

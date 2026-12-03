@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http: https: data: blob:; media-src http: https: blob:; connect-src 'self' blob:" />
+  <title>FutureGen Flix</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="splash">
+    <div class="glow"></div>
+    <div class="splash-center">
+      <div class="mark">F</div>
+      <div class="brand">FUTUREGEN</div>
+      <div class="brand-sub">F L I X</div>
+      <div class="tagline">Movies &amp; Series from Circle FTP</div>
+    </div>
+    <div class="credit">
+      <div class="by">DEVELOPED BY</div>
+      <div class="dev">Md Mishkatullah</div>
+      <div class="org">FutureGen Academy</div>
+    </div>
+  </div>
+
+  <header id="topbar">
+    <div class="logo"><span>FUTUREGEN</span><small>FLIX</small></div>
+    <nav id="tabs">
+      <a data-tab="home" class="active">Home</a>
+      <a data-tab="movies">Movies</a>
+      <a data-tab="series">TV Series</a>
+      <a data-tab="mylist">My List</a>
+      <a data-tab="ftp">FTP Servers</a>
+    </nav>
+    <div class="right">
+      <div class="search">
+        <span class="ic" data-icon="search"></span>
+        <input id="searchInput" placeholder="Search movies, series..." spellcheck="false" />
+      </div>
+      <button class="icon-btn" id="settingsBtn" title="Settings" data-icon="settings"></button>
+    </div>
+  </header>
+
+  <main id="view"></main>
+
+  <div id="detail" class="hidden"></div>
+
+  <div id="player" class="hidden">
+    <video id="video" preload="auto"></video>
+    <div id="subtitle"></div>
+    <div id="pSpinner" class="spinner"></div>
+    <div id="pFlash"></div>
+    <div id="pControls">
+      <div class="p-top">
+        <button class="icon-btn" id="pBack" data-icon="back" title="Back (Esc)"></button>
+        <div class="p-titles"><div id="pTitle"></div><div id="pLabel"></div></div>
+      </div>
+      <div class="p-center">
+        <button class="icon-btn big" id="pRew" data-icon="rew" title="Back 10s (←)"></button>
+        <button class="icon-btn huge" id="pPlay" data-icon="pause" title="Play/Pause (Space)"></button>
+        <button class="icon-btn big" id="pFwd" data-icon="fwd" title="Forward 10s (→)"></button>
+      </div>
+      <div class="p-bottom">
+        <div class="seek-row">
+          <span id="pPos">00:00</span>
+          <div id="seek"><div id="seekBuf"></div><div id="seekFill"></div><div id="seekThumb"></div><div id="seekTip"></div></div>
+          <span id="pDur">00:00</span>
+        </div>
+        <div class="btn-row">
+          <div class="left">
+            <button class="icon-btn" id="pMute" data-icon="volume" title="Mute (M)"></button>
+            <input type="range" id="pVol" min="0" max="1" step="0.02" value="1" />
+          </div>
+          <div class="mid">
+            <button class="pbtn" id="pAudio"><span data-icon="audio"></span>Audio</button>
+            <button class="pbtn" id="pSubs"><span data-icon="subs"></span>Subtitles</button>
+            <button class="pbtn" id="pSpeed"><span data-icon="speed"></span><b>1x</b></button>
+            <button class="pbtn" id="pNext"><span data-icon="next"></span>Next Episode</button>
+          </div>
+          <div class="right">
+            <button class="icon-btn" id="pVlc" data-icon="external" title="Open in VLC / PotPlayer"></button>
+            <button class="icon-btn" id="pPip" data-icon="pip" title="Picture-in-picture"></button>
+            <button class="icon-btn" id="pFull" data-icon="fullscreen" title="Fullscreen (F)"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="pMenu" class="hidden"></div>
+  </div>
+
+  <div id="sheet" class="hidden"></div>
+  <div id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
