@@ -62,6 +62,10 @@ public class SettingsActivity extends Activity {
         section("Server");
         row(Icon.SERVER, "Circle FTP API address", s.apiBase(), this::editServer);
 
+        section("Updates");
+        row(Icon.DOWNLOAD, "Check for updates", "Installed version: v" + Updater.currentName(this), () -> Updater.check(this, true));
+        toggle(Icon.INFO, "Automatic update check", "Tell me when a new version is available", "autoupdate", true);
+
         section("Storage");
         row(Icon.HISTORY, "Clear watch history", "Removes Continue Watching and resume points", () ->
                 new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -84,7 +88,7 @@ public class SettingsActivity extends Activity {
         TextView logo = Ui.text(this, "FUTUREGEN", 26, Ui.RED, Ui.BLACK);
         logo.setLetterSpacing(0.06f);
         about.addView(logo);
-        TextView fl = Ui.text(this, "F L I X   v1.0", 12, Ui.SUB, Ui.BOLD);
+        TextView fl = Ui.text(this, "F L I X   v" + Updater.currentName(this), 12, Ui.SUB, Ui.BOLD);
         about.addView(fl);
         TextView by = Ui.text(this, "Developed by", 12, Ui.MUTED, Ui.NORMAL);
         by.setPadding(0, Ui.dp(16), 0, 0);

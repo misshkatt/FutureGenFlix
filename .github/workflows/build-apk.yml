@@ -40,4 +40,5 @@ jobs:
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: FutureGen Flix v1.0.${{ github.run_number }}
+          body: ${{ github.event.head_commit.message }}
           files: FutureGenFlix.apk

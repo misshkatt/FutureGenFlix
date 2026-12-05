@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
+def buildNo = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
 android {
     namespace 'com.futuregen.flix'
     compileSdk 34
@@ -10,8 +12,8 @@ android {
         applicationId 'com.futuregen.flix'
         minSdk 23
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode buildNo
+        versionName "1.0.${buildNo}"
     }
 
     signingConfigs {

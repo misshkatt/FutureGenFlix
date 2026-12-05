@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
         root.addView(buildNav(), Ui.flp(Ui.MATCH, Ui.dp(62), Gravity.BOTTOM));
         setContentView(root);
         select(0);
+        h.postDelayed(() -> Updater.check(this, false), 2500);
     }
 
     private View buildTopBar() {
@@ -168,6 +169,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshContinue();
+        Updater.resume(this);
         if (tab == 4) {
             pages[4] = null;
             int t = tab;
