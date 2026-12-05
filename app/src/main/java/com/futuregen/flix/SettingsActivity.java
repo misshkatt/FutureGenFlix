@@ -51,11 +51,27 @@ public class SettingsActivity extends Activity {
                 }));
         toggle(Icon.NEXT, "Auto-play next episode", "Start the next episode when one ends", "autonext", true);
         toggle(Icon.PIP, "Picture-in-picture", "Keep watching in a small window when you leave the app", "autopip", true);
-        toggle(Icon.EXTERNAL, "Always use external player", "Open videos directly in VLC / MX Player", "external", false);
+        toggle(Icon.EXTERNAL, "Always open in VLC app", "Use the VLC app instead of the built-in VLC player", "external", false);
         int ss = s.integer("subSize", 1);
         row(Icon.SUBS, "Subtitle size", SUB_SIZES[ss], () ->
                 Ui.sheet(this, "Subtitle size", Arrays.asList(SUB_SIZES), ss, i -> {
                     s.put("subSize", i);
+                    render();
+                }));
+
+        int hw = s.integer("hw", 0);
+        row(Icon.CPU, "Video decoder", hw == 0 ? "Hardware (fast, saves battery)" : "Software (most compatible)", () ->
+                Ui.sheet(this, "Video decoder", Arrays.asList("Hardware (recommended)", "Software (use if video looks broken)"), hw, i -> {
+                    s.put("hw", i);
+                    render();
+                }));
+        toggle(Icon.VOLUME, "Volume boost up to 200%", "Swipe up on the right side of the player beyond 100%", "boost", true);
+        final int[] caches = {1500, 3000, 6000, 10000};
+        final String[] cacheLabels = {"Small (1.5 s, starts fastest)", "Normal (3 s)", "Large (6 s)", "Extra large (10 s, for slow Wi-Fi)"};
+        int ci = Math.max(0, Arrays.binarySearch(caches, s.integer("cache", 3000)));
+        row(Icon.SYNC, "Streaming buffer", cacheLabels[ci], () ->
+                Ui.sheet(this, "Streaming buffer", Arrays.asList(cacheLabels), ci, i -> {
+                    s.put("cache", caches[i]);
                     render();
                 }));
 
@@ -85,7 +101,7 @@ public class SettingsActivity extends Activity {
         about.setGravity(Gravity.CENTER_HORIZONTAL);
         about.setPadding(Ui.dp(20), Ui.dp(22), Ui.dp(20), Ui.dp(22));
         about.setBackground(Ui.round(Ui.CARD, 14));
-        TextView logo = Ui.text(this, "FUTUREGEN", 26, Ui.RED, Ui.BLACK);
+        TextView logo = Ui.text(this, "FUTUREGEN", 26, Ui.ACCENT, Ui.BLACK);
         logo.setLetterSpacing(0.06f);
         about.addView(logo);
         TextView fl = Ui.text(this, "F L I X   v" + Updater.currentName(this), 12, Ui.SUB, Ui.BOLD);
@@ -94,7 +110,7 @@ public class SettingsActivity extends Activity {
         by.setPadding(0, Ui.dp(16), 0, 0);
         about.addView(by);
         about.addView(Ui.text(this, "Md Mishkatullah", 18, Ui.WHITE, Ui.BOLD));
-        about.addView(Ui.text(this, "FutureGen Academy", 14, Ui.RED, Ui.BOLD));
+        about.addView(Ui.text(this, "FutureGen Academy", 14, Ui.ACCENT, Ui.BOLD));
         TextView note = Ui.text(this, "This app does not host any content. It plays files from the Circle Network FTP "
                 + "servers that your own internet connection can reach.", 11.5f, Ui.MUTED, Ui.NORMAL);
         note.setGravity(Gravity.CENTER);
@@ -104,7 +120,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void section(String t) {
-        TextView v = Ui.text(this, t.toUpperCase(), 12, Ui.RED, Ui.BOLD);
+        TextView v = Ui.text(this, t.toUpperCase(), 12, Ui.ACCENT, Ui.BOLD);
         v.setLetterSpacing(0.12f);
         v.setPadding(Ui.dp(18), Ui.dp(22), Ui.dp(18), Ui.dp(8));
         col.addView(v);
@@ -138,7 +154,7 @@ public class SettingsActivity extends Activity {
         LinearLayout r = baseRow(icon, title, sub);
         final Switch sw = new Switch(this);
         sw.setChecked(Store.get().bool(key, def));
-        sw.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Ui.RED, 0xFFBBBBBB}));
+        sw.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Ui.ACCENT, 0xFFBBBBBB}));
         sw.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{0x88E50914, 0x55FFFFFF}));
         sw.setOnCheckedChangeListener((v, on) -> Store.get().put(key, on));
         r.addView(sw);

@@ -14,21 +14,17 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.List;
 
-/** Netflix-style poster cards, rows and grids. */
+/** Rounded poster cards, "Last watch" cards, rows and grids in the purple design. */
 public final class Cards {
 
-    public static int posterW(Activity a) {
-        int w = Ui.screenW(a);
-        int cols = Math.max(3, Math.round(w / (float) Ui.dp(128)));
-        return (w - Ui.dp(16) * 2 - Ui.dp(10) * (cols - 1)) / cols;
-    }
-
     public static View poster(final Activity a, final Post p, int w) {
+        LinearLayout box = Ui.vbox(a);
+        int h = Math.round(w * 1.45f);
         FrameLayout f = new FrameLayout(a);
-        int h = Math.round(w * 1.48f);
-        f.setBackground(Ui.round(Ui.CARD, 8));
+        f.setBackground(Ui.round(Ui.CARD, 14));
 
         TextView ph = Ui.text(a, p.displayName(), 12.5f, Ui.SUB, Ui.MEDIUM);
         ph.setGravity(Gravity.CENTER);
@@ -43,67 +39,85 @@ public final class Cards {
 
         String b = p.badge();
         if (!b.isEmpty()) {
-            TextView badge = Ui.chip(a, b, b.equals("4K") ? 0xE6FFC107 : 0xE6E50914, b.equals("4K") ? 0xFF000000 : Ui.WHITE);
+            TextView badge = Ui.chip(a, b, b.equals("4K") ? Ui.GOLD : 0xE68B3DFF, b.equals("4K") ? 0xFF000000 : Ui.WHITE);
             badge.setTextSize(9.5f);
             FrameLayout.LayoutParams lp = Ui.flp(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.START);
-            lp.setMargins(Ui.dp(6), Ui.dp(6), 0, 0);
+            lp.setMargins(Ui.dp(7), Ui.dp(7), 0, 0);
             f.addView(badge, lp);
         }
         if (p.isSeries()) {
-            TextView s = Ui.chip(a, "SERIES", 0xCC000000, Ui.WHITE);
+            TextView s = Ui.chip(a, "SERIES", 0xCC140F22, Ui.WHITE);
             s.setTextSize(8.5f);
             FrameLayout.LayoutParams lp = Ui.flp(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.START);
-            lp.setMargins(Ui.dp(6), 0, 0, Ui.dp(6));
+            lp.setMargins(Ui.dp(7), 0, 0, Ui.dp(7));
             f.addView(s, lp);
         }
         f.setClipToOutline(true);
-        f.setForeground(Ui.ripple(null, 8));
+        f.setForeground(Ui.ripple(null, 14));
         f.setOnClickListener(v -> DetailActivity.open(a, p, false));
-        f.setLayoutParams(new LinearLayout.LayoutParams(w, h));
+        box.addView(f, Ui.lp(w, h));
+
+        TextView t = Ui.text(a, p.displayName(), 12.5f, Ui.WHITE, Ui.MEDIUM);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setPadding(Ui.dp(2), Ui.dp(7), Ui.dp(2), 0);
+        box.addView(t, Ui.lp(w, Ui.WRAP));
+        String sub = p.year.isEmpty() ? (p.isSeries() ? "Series" : "Movie") : p.year + (p.isSeries() ? " · Series" : "");
+        TextView s = Ui.text(a, sub, 11, Ui.MUTED, Ui.NORMAL);
+        s.setSingleLine(true);
+        s.setPadding(Ui.dp(2), Ui.dp(1), Ui.dp(2), 0);
+        box.addView(s, Ui.lp(w, Ui.WRAP));
+        box.setLayoutParams(new LinearLayout.LayoutParams(w, Ui.WRAP));
         ImageLoader.get(a).load(p.poster(), iv, w);
-        return f;
+        return box;
     }
 
-    /** Wide "Continue Watching" card with progress line. */
+    /** "Last watch" card: wide image, progress and a purple play button. */
     public static View resume(final Activity a, final JSONObject e) {
-        int w = Ui.dp(200), h = Ui.dp(118);
+        int w = Ui.dp(236), h = Ui.dp(134);
         LinearLayout box = Ui.vbox(a);
         FrameLayout f = new FrameLayout(a);
-        f.setBackground(Ui.round(Ui.CARD, 8));
+        f.setBackground(Ui.round(Ui.CARD, 16));
         ImageView iv = new ImageView(a);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         f.addView(iv, Ui.flp(w, h, Gravity.TOP));
         View shade = new View(a);
-        shade.setBackground(Ui.vgrad(0x00000000, 0xE6000000));
+        shade.setBackground(Ui.vgrad(0x00000000, 0xB3000000));
         f.addView(shade, Ui.flp(w, h, Gravity.TOP));
 
-        ImageView play = Ui.icon(a, Icon.PLAY, Ui.WHITE, 40, 9);
-        play.setBackground(Ui.roundStroke(0x88000000, 20, 0xCCFFFFFF));
-        f.addView(play, Ui.flp(Ui.dp(40), Ui.dp(40), Gravity.CENTER));
+        ImageView play = Ui.playCircle(a, 38, false);
+        FrameLayout.LayoutParams pp = Ui.flp(Ui.dp(38), Ui.dp(38), Gravity.BOTTOM | Gravity.END);
+        pp.setMargins(0, 0, Ui.dp(10), Ui.dp(12));
+        f.addView(play, pp);
 
-        TextView label = Ui.text(a, e.optString("label", ""), 11, Ui.WHITE, Ui.MEDIUM);
-        label.setSingleLine(true);
-        label.setEllipsize(TextUtils.TruncateAt.END);
-        FrameLayout.LayoutParams lp = Ui.flp(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM);
-        lp.setMargins(Ui.dp(8), 0, Ui.dp(8), Ui.dp(9));
-        f.addView(label, lp);
+        long dur = Math.max(1, e.optLong("dur"));
+        TextView left = Ui.text(a, Ui.time(dur - e.optLong("pos")) + " left", 11, Ui.WHITE, Ui.MEDIUM);
+        FrameLayout.LayoutParams lp = Ui.flp(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.START);
+        lp.setMargins(Ui.dp(10), 0, 0, Ui.dp(14));
+        f.addView(left, lp);
 
         ProgressBar pb = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         Ui.tint(pb);
-        long dur = Math.max(1, e.optLong("dur"));
         pb.setMax(1000);
         pb.setProgress((int) (e.optLong("pos") * 1000 / dur));
         f.addView(pb, Ui.flp(Ui.MATCH, Ui.dp(4), Gravity.BOTTOM));
         f.setClipToOutline(true);
-        f.setForeground(Ui.ripple(null, 8));
+        f.setForeground(Ui.ripple(null, 16));
         box.addView(f, Ui.lp(w, h));
 
-        TextView t = Ui.text(a, e.optString("title", ""), 12.5f, Ui.SUB, Ui.MEDIUM);
+        TextView t = Ui.text(a, e.optString("title", ""), 14, Ui.WHITE, Ui.BOLD);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
+        t.setPadding(Ui.dp(2), Ui.dp(8), 0, 0);
         box.addView(t, Ui.lp(w, Ui.WRAP));
-
+        String label = e.optString("label", "");
+        if (!label.isEmpty()) {
+            TextView l = Ui.text(a, label, 11.5f, Ui.MUTED, Ui.NORMAL);
+            l.setSingleLine(true);
+            l.setEllipsize(TextUtils.TruncateAt.END);
+            l.setPadding(Ui.dp(2), Ui.dp(2), 0, 0);
+            box.addView(l, Ui.lp(w, Ui.WRAP));
+        }
         f.setOnClickListener(v -> resumeEntry(a, e));
         String img = e.optString("image", "");
         ImageLoader.get(a).load(img.isEmpty() ? null : Api.imageUrl(img), iv, w);
@@ -119,38 +133,37 @@ public final class Cards {
         }
     }
 
-    public static View row(Activity a, String title, List<View> cards, View.OnClickListener seeAll) {
-        LinearLayout box = Ui.vbox(a);
-        box.setPadding(0, Ui.dp(14), 0, Ui.dp(4));
+    public static View header(Activity a, String title, View.OnClickListener seeAll) {
         LinearLayout head = Ui.hbox(a);
-        head.setPadding(Ui.dp(16), 0, Ui.dp(8), Ui.dp(8));
-        TextView t = Ui.text(a, title, 17, Ui.WHITE, Ui.BOLD);
+        head.setPadding(Ui.dp(18), 0, Ui.dp(10), Ui.dp(10));
+        TextView t = Ui.text(a, title, 18, Ui.WHITE, Ui.BOLD);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         head.addView(t, Ui.lp(0, Ui.WRAP, 1));
         if (seeAll != null) {
-            TextView more = Ui.text(a, "See all", 13, Ui.SUB, Ui.MEDIUM);
-            Icon ic = new Icon(Icon.CHEV, Ui.SUB, 14);
-            ic.setBounds(0, 0, Ui.dp(14), Ui.dp(14));
-            more.setCompoundDrawables(null, null, ic, null);
-            more.setCompoundDrawablePadding(Ui.dp(2));
-            more.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(6), Ui.dp(4));
+            TextView more = Ui.text(a, "See all", 13, Ui.ACCENT2, Ui.BOLD);
+            more.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(8), Ui.dp(4));
             more.setBackground(Ui.ripple(null, 12));
             more.setOnClickListener(seeAll);
             head.addView(more);
         }
-        box.addView(head);
+        return head;
+    }
 
+    public static View row(Activity a, String title, List<View> cards, View.OnClickListener seeAll) {
+        LinearLayout box = Ui.vbox(a);
+        box.setPadding(0, Ui.dp(18), 0, Ui.dp(2));
+        box.addView(header(a, title, seeAll));
         HorizontalScrollView hs = new HorizontalScrollView(a);
         hs.setHorizontalScrollBarEnabled(false);
         hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout line = Ui.hbox(a);
         line.setGravity(Gravity.TOP);
-        line.setPadding(Ui.dp(16), 0, Ui.dp(6), 0);
+        line.setPadding(Ui.dp(18), 0, Ui.dp(6), 0);
         for (View c : cards) {
             LinearLayout.LayoutParams p = c.getLayoutParams() instanceof LinearLayout.LayoutParams
                     ? (LinearLayout.LayoutParams) c.getLayoutParams() : Ui.lp(Ui.WRAP, Ui.WRAP);
-            p.rightMargin = Ui.dp(10);
+            p.rightMargin = Ui.dp(12);
             line.addView(c, p);
         }
         hs.addView(line);
@@ -159,8 +172,8 @@ public final class Cards {
     }
 
     public static View postRow(final Activity a, String title, List<Post> posts, View.OnClickListener seeAll) {
-        int w = Math.min(Ui.dp(118), posterW(a));
-        java.util.ArrayList<View> cards = new java.util.ArrayList<>();
+        int w = Ui.dp(124);
+        List<View> cards = new ArrayList<>();
         for (Post p : posts) cards.add(poster(a, p, w));
         return row(a, title, cards, seeAll);
     }
@@ -176,10 +189,10 @@ public final class Cards {
         public Grid(Activity a) {
             this.a = a;
             int sw = Ui.screenW(a);
-            cols = Math.max(3, Math.round(sw / (float) Ui.dp(128)));
-            w = (sw - Ui.dp(16) * 2 - Ui.dp(10) * (cols - 1)) / cols;
+            cols = Math.max(3, Math.round(sw / (float) Ui.dp(130)));
+            w = (sw - Ui.dp(18) * 2 - Ui.dp(12) * (cols - 1)) / cols;
             root = Ui.vbox(a);
-            root.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
+            root.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
         }
 
         public void add(Post p) { addView(poster(a, p, w)); }
@@ -188,10 +201,10 @@ public final class Cards {
             if (cur == null || n % cols == 0) {
                 cur = Ui.hbox(a);
                 cur.setGravity(Gravity.TOP);
-                root.addView(cur, Ui.lpm(Ui.MATCH, Ui.WRAP, 0, 0, 0, Ui.dp(12)));
+                root.addView(cur, Ui.lpm(Ui.MATCH, Ui.WRAP, 0, 0, 0, Ui.dp(16)));
             }
             LinearLayout.LayoutParams lp = Ui.lp(w, Ui.WRAP);
-            if (n % cols != cols - 1) lp.rightMargin = Ui.dp(10);
+            if (n % cols != cols - 1) lp.rightMargin = Ui.dp(12);
             cur.addView(v, lp);
             n++;
         }
@@ -206,7 +219,7 @@ public final class Cards {
     }
 
     public static GradientDrawable heroShade() {
-        return Ui.grad(GradientDrawable.Orientation.TOP_BOTTOM, 0x99000000, 0x00000000, 0x00000000, 0xCC0A0A0F, 0xFF0A0A0F);
+        return Ui.grad(GradientDrawable.Orientation.TOP_BOTTOM, 0x33000000, 0x00000000, 0x00000000, 0xB3100C1C, 0xF2100C1C);
     }
 
     private Cards() {}

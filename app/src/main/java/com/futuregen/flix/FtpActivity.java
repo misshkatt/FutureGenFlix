@@ -114,7 +114,7 @@ public class FtpActivity extends Activity {
         for (final Api.Entry e : entries) {
             if (!filter.isEmpty() && !e.name.toLowerCase(Locale.US).contains(filter)) continue;
             if (e.url.isEmpty()) {
-                TextView g = Ui.text(this, e.name, 16, Ui.RED, Ui.BOLD);
+                TextView g = Ui.text(this, e.name, 16, Ui.ACCENT, Ui.BOLD);
                 g.setPadding(Ui.dp(18), Ui.dp(18), Ui.dp(18), Ui.dp(6));
                 list.addView(g);
                 continue;

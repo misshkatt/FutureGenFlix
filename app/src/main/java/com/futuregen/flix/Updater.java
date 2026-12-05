@@ -105,6 +105,7 @@ public final class Updater {
         if (manual) Ui.toast(a, "Checking for updates...");
         App.async(a, Updater::latest, info -> {
             if (info != null && info.code > currentCode(a)) {
+                Store.get().put("updAvail", info.code);
                 if (!manual && String.valueOf(info.code).equals(Store.get().str("updSkip", ""))) return;
                 offer(a, info);
             } else if (manual) {

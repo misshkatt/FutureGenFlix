@@ -31,15 +31,17 @@ import java.util.Locale;
 
 /** Small view toolkit: the whole UI is built in code so the app needs no layout files. */
 public final class Ui {
-    public static final int BG = 0xFF0A0A0F;
-    public static final int SURFACE = 0xFF14141B;
-    public static final int CARD = 0xFF1E1E28;
-    public static final int CARD2 = 0xFF262632;
-    public static final int RED = 0xFFE50914;
-    public static final int RED_DARK = 0xFFB0060F;
+    public static final int BG = 0xFF13111C;
+    public static final int SURFACE = 0xFF1B1828;
+    public static final int CARD = 0xFF242036;
+    public static final int CARD2 = 0xFF2E2944;
+    public static final int ACCENT = 0xFF8B3DFF;
+    public static final int ACCENT2 = 0xFFB06BFF;
+    public static final int ACCENT_DARK = 0xFF5B1FD1;
+    public static final int GOLD = 0xFFFFC23D;
     public static final int WHITE = 0xFFFFFFFF;
-    public static final int SUB = 0xFFBDBDC7;
-    public static final int MUTED = 0xFF7D7D8A;
+    public static final int SUB = 0xFFBDB6D2;
+    public static final int MUTED = 0xFF807A99;
     public static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     public static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -214,7 +216,7 @@ public final class Ui {
     public static View loading(Context c) {
         FrameLayout f = new FrameLayout(c);
         ProgressBar pb = new ProgressBar(c);
-        pb.setIndeterminateTintList(ColorStateList.valueOf(RED));
+        pb.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
         f.addView(pb, flp(dp(44), dp(44), Gravity.CENTER));
         f.setLayoutParams(new LinearLayout.LayoutParams(MATCH, dp(260)));
         return f;
@@ -262,7 +264,7 @@ public final class Ui {
     }
 
     public static void tint(ProgressBar pb) {
-        pb.setProgressTintList(ColorStateList.valueOf(RED));
+        pb.setProgressTintList(ColorStateList.valueOf(ACCENT));
         pb.setProgressBackgroundTintList(ColorStateList.valueOf(0x55FFFFFF));
         pb.setProgressBackgroundTintMode(PorterDuff.Mode.SRC_IN);
     }
@@ -300,7 +302,7 @@ public final class Ui {
             LinearLayout row = hbox(a);
             row.setPadding(dp(14), dp(13), dp(14), dp(13));
             row.setBackground(ripple(null, 10));
-            ImageView ck = icon(a, Icon.CHECK, RED, 22, 0);
+            ImageView ck = icon(a, Icon.CHECK, ACCENT, 22, 0);
             ck.setVisibility(i == checked ? View.VISIBLE : View.INVISIBLE);
             row.addView(ck);
             TextView tv = text(a, items.get(i), 15, i == checked ? WHITE : SUB, i == checked ? BOLD : NORMAL);
@@ -359,6 +361,80 @@ public final class Ui {
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(t, lp(0, WRAP, 1));
         return bar;
+    }
+
+
+    /** The app's logo mark (purple tile with a play symbol), from res/drawable-nodpi/logo_mark.png. */
+    public static ImageView logo(Context c, int sizeDp) {
+        ImageView v = new ImageView(c);
+        int id = c.getResources().getIdentifier("logo_mark", "drawable", c.getPackageName());
+        if (id != 0) v.setImageResource(id);
+        v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return v;
+    }
+
+    /** "FutureGen Flix" wordmark with an optional tagline under it. */
+    public static LinearLayout wordmark(Context c, float sp, String tagline) {
+        LinearLayout col = vbox(c);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder("FutureGen Flix");
+        sb.setSpan(new android.text.style.ForegroundColorSpan(ACCENT2), 10, 14, 0);
+        TextView t = text(c, sb, sp, WHITE, BLACK);
+        t.setLetterSpacing(-0.01f);
+        col.addView(t);
+        if (tagline != null) {
+            TextView g = text(c, tagline, sp * 0.45f, MUTED, MEDIUM);
+            g.setPadding(0, 0, 0, 0);
+            col.addView(g);
+        }
+        return col;
+    }
+
+    /** Purple round play button used on cards and the detail page. */
+    public static ImageView playCircle(Context c, int sizeDp, boolean whiteBg) {
+        ImageView v = icon(c, Icon.PLAY, whiteBg ? ACCENT : WHITE, sizeDp, Math.max(6, sizeDp / 4));
+        v.setBackground(whiteBg ? oval(WHITE) : grad(GradientDrawable.Orientation.TL_BR, ACCENT2, ACCENT_DARK));
+        ((GradientDrawable) v.getBackground()).setShape(GradientDrawable.OVAL);
+        v.setElevation(dp(6));
+        return v;
+    }
+
+    public static GradientDrawable accentGrad(float rDp) {
+        GradientDrawable g = grad(GradientDrawable.Orientation.LEFT_RIGHT, ACCENT2, ACCENT, ACCENT_DARK);
+        g.setCornerRadius(dp(rDp));
+        return g;
+    }
+
+    /** Big purple pill button ("Watch Now"). */
+    public static TextView accentButton(Context c, int iconType, String label, View.OnClickListener l) {
+        TextView t = text(c, label, 16, WHITE, BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(20), dp(14), dp(20), dp(14));
+        if (iconType != 0) {
+            Icon ic = new Icon(iconType, WHITE, 22);
+            ic.setBounds(0, 0, dp(22), dp(22));
+            t.setCompoundDrawables(ic, null, null, null);
+            t.setCompoundDrawablePadding(dp(10));
+        }
+        t.setBackground(ripple(accentGrad(30), 30));
+        t.setElevation(dp(4));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    /** Selectable chip ("ALL", "MOVIES"...). */
+    public static TextView pillChip(Context c, String label, boolean on) {
+        TextView t = text(c, label, 13, on ? WHITE : SUB, on ? BOLD : MEDIUM);
+        t.setPadding(dp(16), dp(8), dp(16), dp(8));
+        t.setBackground(ripple(on ? accentGrad(20) : round(0x00000000, 20), 20));
+        return t;
+    }
+
+    /** Small circular glass button for overlays (back, heart). */
+    public static ImageView glassButton(Context c, int iconType, int sizeDp, View.OnClickListener l) {
+        ImageView v = iconButton(c, iconType, WHITE, sizeDp, sizeDp / 4, l);
+        v.setBackground(ripple(oval(0x66140F22), sizeDp / 2f));
+        return v;
     }
 
     private Ui() {}

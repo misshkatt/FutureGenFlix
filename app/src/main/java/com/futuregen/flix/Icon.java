@@ -15,7 +15,7 @@ public class Icon extends Drawable {
             BOOKMARK = 9, PLUS = 10, CHECK = 11, REW = 12, FWD = 13, AUDIO = 14, SUBS = 15, SPEED = 16, LOCK = 17,
             UNLOCK = 18, NEXT = 19, ASPECT = 20, SETTINGS = 21, DOWNLOAD = 22, SHARE = 23, EXTERNAL = 24, INFO = 25,
             FOLDER = 26, FILE = 27, CLOSE = 28, PIP = 29, TIMER = 30, SERVER = 31, MORE = 32, SUN = 33, VOLUME = 34,
-            HISTORY = 35, TRASH = 36;
+            HISTORY = 35, TRASH = 36, HEART = 37, HEART_ON = 38, BELL = 39, USER = 40, STAR = 41, SYNC = 42, CPU = 43;
 
     private final int type;
     private final Paint st = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -253,6 +253,60 @@ public class Icon extends Drawable {
                 c.drawLine(4, 6.5f, 20, 6.5f, st);
                 c.drawPath(poly(9, 6.5f, 9.5f, 3.5f, 14.5f, 3.5f, 15, 6.5f), st);
                 c.drawPath(poly(6, 6.5f, 7, 20.5f, 17, 20.5f, 18, 6.5f), st);
+                break;
+            case HEART:
+            case HEART_ON: {
+                Path p = new Path();
+                p.moveTo(12, 20);
+                p.cubicTo(5, 15.5f, 2.5f, 12, 2.5f, 8.5f);
+                p.cubicTo(2.5f, 5.5f, 4.8f, 3.5f, 7.5f, 3.5f);
+                p.cubicTo(9.5f, 3.5f, 11, 4.6f, 12, 6.2f);
+                p.cubicTo(13, 4.6f, 14.5f, 3.5f, 16.5f, 3.5f);
+                p.cubicTo(19.2f, 3.5f, 21.5f, 5.5f, 21.5f, 8.5f);
+                p.cubicTo(21.5f, 12, 19, 15.5f, 12, 20);
+                p.close();
+                if (type == HEART_ON) c.drawPath(p, fi);
+                c.drawPath(p, st);
+                break;
+            }
+            case BELL: {
+                Path p = new Path();
+                p.moveTo(6, 16.5f);
+                p.lineTo(6, 11);
+                p.cubicTo(6, 7.2f, 8.6f, 4.5f, 12, 4.5f);
+                p.cubicTo(15.4f, 4.5f, 18, 7.2f, 18, 11);
+                p.lineTo(18, 16.5f);
+                p.lineTo(19.5f, 18);
+                p.lineTo(4.5f, 18);
+                p.close();
+                c.drawPath(p, st);
+                c.drawArc(new RectF(10, 18.5f, 14, 22), 0, 180, false, st);
+                c.drawLine(12, 2.5f, 12, 4.5f, st);
+                break;
+            }
+            case USER:
+                c.drawCircle(12, 8.5f, 4, st);
+                c.drawArc(new RectF(4.5f, 13.5f, 19.5f, 28), 180, 180, false, st);
+                break;
+            case STAR:
+                filled(c, poly(12, 3, 14.6f, 9, 21, 9.5f, 16.1f, 13.7f, 17.6f, 20, 12, 16.6f, 6.4f, 20, 7.9f, 13.7f, 3, 9.5f, 9.4f, 9));
+                break;
+            case SYNC:
+                c.drawArc(new RectF(4, 4, 20, 20), 200, 140, false, st);
+                c.drawArc(new RectF(4, 4, 20, 20), 20, 140, false, st);
+                filled(c, poly(18.5f, 4, 20.5f, 9.2f, 15, 8.6f));
+                filled(c, poly(5.5f, 20, 3.5f, 14.8f, 9, 15.4f));
+                break;
+            case CPU:
+                c.drawRoundRect(new RectF(6, 6, 18, 18), 2, 2, st);
+                c.drawRect(new RectF(9.5f, 9.5f, 14.5f, 14.5f), fi);
+                for (int i = 0; i < 3; i++) {
+                    float x = 9 + i * 3;
+                    c.drawLine(x, 3, x, 6, st);
+                    c.drawLine(x, 18, x, 21, st);
+                    c.drawLine(3, x, 6, x, st);
+                    c.drawLine(18, x, 21, x, st);
+                }
                 break;
             default: break;
         }

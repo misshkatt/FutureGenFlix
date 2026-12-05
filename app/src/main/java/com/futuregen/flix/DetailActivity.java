@@ -26,13 +26,14 @@ import org.json.JSONObject;
 
 import java.util.List;
 
-/** Title page: backdrop, Play/Resume, My List, download, share, seasons and episodes. */
+/** Title page in the purple design: big artwork with a play button, info panel, episodes, Watch button. */
 public class DetailActivity extends Activity {
     private Post post;
     private boolean autoplay;
-    private LinearLayout col, playBox, episodesBox, listAction;
-    private TextView playBtn, progressText;
+    private LinearLayout panel, episodesBox, errorBox;
+    private TextView watchBtn, desc, progressText;
     private ProgressBar progressBar;
+    private ImageView heart;
     private int season;
 
     public static void open(Activity a, Post p, boolean autoplay) {
@@ -46,6 +47,7 @@ public class DetailActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Ui.darkWindow(this, true);
+        getWindow().setNavigationBarColor(Ui.BG);
         try {
             post = Post.from(new JSONObject(getIntent().getStringExtra("post")));
         } catch (Exception e) {
@@ -60,14 +62,15 @@ public class DetailActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (post != null && post.hasContent() && playBtn != null) {
-            updatePlayLabel();
+        if (post != null && post.hasContent() && watchBtn != null) {
+            updateWatchLabel();
             if (post.isSeries()) renderEpisodes();
         }
     }
 
     private void load() {
-        playBtn.setText("Loading...");
+        watchBtn.setText("Loading...");
+        errorBox.removeAllViews();
         App.async(this, () -> Api.post(post.id), p -> {
             if (p.id.isEmpty()) p.id = post.id;
             if (p.name.isEmpty()) p.name = post.name;
@@ -76,20 +79,17 @@ public class DetailActivity extends Activity {
             post = p;
             ready();
         }, e -> {
-            playBox.removeAllViews();
-            playBox.addView(Ui.errorView(this, Ui.friendlyError(e), () -> {
-                playBox.removeAllViews();
-                buildPlayBox();
-                load();
-            }));
+            watchBtn.setText("Retry");
+            errorBox.removeAllViews();
+            errorBox.addView(Ui.errorView(this, Ui.friendlyError(e), this::load));
         });
     }
 
     private void ready() {
-        updatePlayLabel();
+        errorBox.removeAllViews();
+        updateWatchLabel();
+        desc.setText(post.meta.isEmpty() ? "No description available." : post.meta);
         if (post.isSeries()) renderSeasons();
-        TextView desc = (TextView) col.findViewWithTag("desc");
-        if (desc != null) desc.setText(post.meta.isEmpty() ? "No description available." : post.meta);
         if (autoplay) {
             autoplay = false;
             play();
@@ -101,117 +101,162 @@ public class DetailActivity extends Activity {
         root.setBackgroundColor(Ui.BG);
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
-        col = Ui.vbox(this);
-        col.setPadding(0, 0, 0, Ui.dp(40));
+        LinearLayout col = Ui.vbox(this);
         sv.addView(col);
-        root.addView(sv);
+        root.addView(sv, Ui.flp(Ui.MATCH, Ui.MATCH, Gravity.TOP));
 
-        // ---- header
-        int hh = Ui.dp(330) + Ui.statusBar(this);
-        FrameLayout head = new FrameLayout(this);
+        // ---- artwork with the big play button
+        int hh = Math.round(Ui.screenH(this) * 0.52f);
+        FrameLayout art = new FrameLayout(this);
         ImageView bg = new ImageView(this);
         bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        head.addView(bg, Ui.flp(Ui.MATCH, hh, Gravity.TOP));
+        art.addView(bg, Ui.flp(Ui.MATCH, hh, Gravity.TOP));
         View shade = new View(this);
-        shade.setBackground(Cards.heroShade());
-        head.addView(shade, Ui.flp(Ui.MATCH, hh, Gravity.TOP));
+        shade.setBackground(Ui.vgrad(0x55000000, 0x00000000));
+        art.addView(shade, Ui.flp(Ui.MATCH, Ui.dp(120), Gravity.TOP));
+        ImageView bigPlay = Ui.playCircle(this, 74, true);
+        bigPlay.setOnClickListener(v -> play());
+        art.addView(bigPlay, Ui.flp(Ui.dp(74), Ui.dp(74), Gravity.CENTER));
         ImageLoader.get(this).load(post.backdrop(), bg, Ui.screenW(this));
+        col.addView(art, Ui.lp(Ui.MATCH, hh));
 
-        LinearLayout info = Ui.hbox(this);
-        info.setGravity(Gravity.BOTTOM);
-        info.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
+        // ---- info panel that overlaps the artwork
+        panel = Ui.vbox(this);
+        android.graphics.drawable.GradientDrawable pb = new android.graphics.drawable.GradientDrawable();
+        pb.setColor(Ui.BG);
+        float r = Ui.dp(28);
+        pb.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        panel.setBackground(pb);
+        panel.setPadding(Ui.dp(20), Ui.dp(22), Ui.dp(20), Ui.dp(120));
+        LinearLayout.LayoutParams plp = Ui.lp(Ui.MATCH, Ui.WRAP);
+        plp.topMargin = -Ui.dp(30);
+        col.addView(panel, plp);
+
+        LinearLayout top = Ui.hbox(this);
+        top.setGravity(Gravity.TOP);
         FrameLayout pf = new FrameLayout(this);
-        pf.setBackground(Ui.round(Ui.CARD, 8));
-        pf.setElevation(Ui.dp(10));
+        pf.setBackground(Ui.round(Ui.CARD, 14));
+        pf.setElevation(Ui.dp(8));
         ImageView poster = new ImageView(this);
         poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         pf.addView(poster, Ui.flp(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
         pf.setClipToOutline(true);
-        info.addView(pf, Ui.lp(Ui.dp(104), Ui.dp(154)));
-        ImageLoader.get(this).load(post.poster(), poster, Ui.dp(104));
+        top.addView(pf, Ui.lp(Ui.dp(96), Ui.dp(138)));
+        ImageLoader.get(this).load(post.poster(), poster, Ui.dp(96));
 
         LinearLayout tcol = Ui.vbox(this);
-        tcol.setPadding(Ui.dp(14), 0, 0, Ui.dp(4));
-        TextView title = Ui.text(this, post.displayName(), 23, Ui.WHITE, Ui.BLACK);
+        tcol.setPadding(Ui.dp(14), Ui.dp(2), 0, 0);
+        LinearLayout tags = Ui.hbox(this);
+        TextView tag = Ui.chip(this, post.isSeries() ? "Series" : (post.badge().isEmpty() ? "Movie" : post.badge()), 0, Ui.WHITE);
+        tag.setBackground(Ui.accentGrad(6));
+        tags.addView(tag);
+        if (!post.quality.isEmpty()) {
+            TextView q = Ui.chip(this, post.quality, Ui.CARD2, Ui.SUB);
+            tags.addView(q, Ui.lpm(Ui.WRAP, Ui.WRAP, Ui.dp(6), 0, 0, 0));
+        }
+        tcol.addView(tags);
+        TextView title = Ui.text(this, post.displayName(), 21, Ui.WHITE, Ui.BLACK);
         title.setMaxLines(3);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setShadowLayer(10, 0, 2, 0xCC000000);
+        title.setPadding(0, Ui.dp(8), 0, Ui.dp(4));
         tcol.addView(title);
-        TextView meta = Ui.text(this, post.metaLine(), 12.5f, Ui.SUB, Ui.MEDIUM);
-        meta.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
-        tcol.addView(meta);
-        LinearLayout chips = Ui.hbox(this);
-        if (!post.badge().isEmpty()) chips.addView(Ui.chip(this, post.badge(), Ui.RED, Ui.WHITE), Ui.lpm(Ui.WRAP, Ui.WRAP, 0, 0, Ui.dp(6), 0));
-        if (!post.quality.isEmpty()) chips.addView(Ui.chip(this, post.quality, 0x33FFFFFF, Ui.WHITE));
-        tcol.addView(chips);
-        info.addView(tcol, Ui.lp(0, Ui.WRAP, 1));
-        FrameLayout.LayoutParams ip = Ui.flp(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM);
-        head.addView(info, ip);
-        col.addView(head, Ui.lp(Ui.MATCH, hh));
-
-        // ---- play + actions
-        playBox = Ui.vbox(this);
-        playBox.setPadding(Ui.dp(16), Ui.dp(18), Ui.dp(16), 0);
-        col.addView(playBox);
-        buildPlayBox();
-
-        LinearLayout actions = Ui.hbox(this);
-        actions.setPadding(Ui.dp(8), Ui.dp(14), Ui.dp(8), Ui.dp(4));
-        listAction = Ui.action(this, Store.get().inList(post.id) ? Icon.CHECK : Icon.PLUS, "My List", v -> {
-            boolean on = Store.get().toggleList(post);
-            ((ImageView) listAction.getChildAt(0)).setImageDrawable(new Icon(on ? Icon.CHECK : Icon.PLUS, Ui.WHITE));
-            Ui.toast(this, on ? "Added to My List" : "Removed from My List");
-        });
-        actions.addView(listAction, Ui.lp(0, Ui.WRAP, 1));
-        actions.addView(Ui.action(this, Icon.DOWNLOAD, "Download", v -> downloadCurrent()), Ui.lp(0, Ui.WRAP, 1));
-        actions.addView(Ui.action(this, Icon.EXTERNAL, "VLC / MX", v -> externalCurrent()), Ui.lp(0, Ui.WRAP, 1));
-        actions.addView(Ui.action(this, Icon.SHARE, "Share", v -> share()), Ui.lp(0, Ui.WRAP, 1));
-        col.addView(actions);
-
-        final TextView desc = Ui.text(this, post.meta.isEmpty() ? "" : post.meta, 14, 0xFFD5D5DD, Ui.NORMAL);
-        desc.setTag("desc");
-        desc.setLineSpacing(0, 1.25f);
-        desc.setMaxLines(4);
-        desc.setEllipsize(TextUtils.TruncateAt.END);
-        desc.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(4));
-        desc.setOnClickListener(v -> desc.setMaxLines(desc.getMaxLines() == 4 ? 200 : 4));
-        col.addView(desc);
-        if (!post.tags.isEmpty()) {
-            TextView tg = Ui.text(this, "Tags: " + post.tags, 12, Ui.MUTED, Ui.NORMAL);
-            tg.setPadding(Ui.dp(16), Ui.dp(6), Ui.dp(16), 0);
-            tg.setMaxLines(2);
-            tg.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(tg);
+        StringBuilder m = new StringBuilder();
+        for (String s : new String[]{post.watchTime, post.year, post.isSeries() ? "TV Series" : "Movie"}) {
+            if (s == null || s.isEmpty()) continue;
+            if (m.length() > 0) m.append("  •  ");
+            m.append(s);
         }
+        tcol.addView(Ui.text(this, m.toString(), 12.5f, Ui.SUB, Ui.NORMAL));
+        LinearLayout acts = Ui.hbox(this);
+        acts.setPadding(0, Ui.dp(10), 0, 0);
+        acts.addView(circleAction(Icon.DOWNLOAD, v -> downloadCurrent()));
+        acts.addView(circleAction(Icon.EXTERNAL, v -> externalCurrent()));
+        acts.addView(circleAction(Icon.SHARE, v -> share()));
+        tcol.addView(acts);
+        top.addView(tcol, Ui.lp(0, Ui.WRAP, 1));
+        panel.addView(top);
 
-        episodesBox = Ui.vbox(this);
-        col.addView(episodesBox);
-
-        TextView credit = Ui.text(this, "FutureGen Flix  •  Md Mishkatullah  •  FutureGen Academy", 11, 0xFF55555F, Ui.MEDIUM);
-        credit.setGravity(Gravity.CENTER);
-        credit.setPadding(0, Ui.dp(28), 0, 0);
-        col.addView(credit);
-
-        ImageView back = Ui.iconButton(this, Icon.BACK, Ui.WHITE, 42, 10, v -> finish());
-        back.setBackground(Ui.ripple(Ui.oval(0x99000000), 21));
-        FrameLayout.LayoutParams bp = Ui.flp(Ui.dp(42), Ui.dp(42), Gravity.TOP | Gravity.START);
-        bp.setMargins(Ui.dp(12), Ui.statusBar(this) + Ui.dp(8), 0, 0);
-        root.addView(back, bp);
-        setContentView(root);
-    }
-
-    private void buildPlayBox() {
-        playBtn = Ui.pill(this, Icon.PLAY, "Play", true, v -> play());
-        playBtn.setTextSize(16);
-        playBox.addView(playBtn, Ui.lp(Ui.MATCH, Ui.dp(50)));
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         Ui.tint(progressBar);
         progressBar.setMax(1000);
         progressBar.setVisibility(View.GONE);
-        playBox.addView(progressBar, Ui.lpm(Ui.MATCH, Ui.dp(4), 0, Ui.dp(10), 0, 0));
+        panel.addView(progressBar, Ui.lpm(Ui.MATCH, Ui.dp(4), 0, Ui.dp(16), 0, 0));
         progressText = Ui.text(this, "", 12, Ui.MUTED, Ui.NORMAL);
         progressText.setVisibility(View.GONE);
-        playBox.addView(progressText, Ui.lpm(Ui.MATCH, Ui.WRAP, 0, Ui.dp(4), 0, 0));
+        panel.addView(progressText, Ui.lpm(Ui.MATCH, Ui.WRAP, 0, Ui.dp(4), 0, 0));
+
+        desc = Ui.text(this, post.meta, 14, 0xFFD8D2E8, Ui.NORMAL);
+        desc.setLineSpacing(0, 1.3f);
+        desc.setMaxLines(4);
+        desc.setEllipsize(TextUtils.TruncateAt.END);
+        desc.setPadding(0, Ui.dp(16), 0, Ui.dp(4));
+        desc.setOnClickListener(v -> desc.setMaxLines(desc.getMaxLines() == 4 ? 300 : 4));
+        panel.addView(desc);
+
+        if (!post.tags.isEmpty()) {
+            HorizontalScrollView hs = new HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout gl = Ui.hbox(this);
+            gl.setPadding(0, Ui.dp(12), 0, 0);
+            int n = 0;
+            for (String g : post.tags.split("[,|/]")) {
+                g = g.trim();
+                if (g.isEmpty() || n++ >= 8) continue;
+                TextView c = Ui.text(this, g, 12.5f, Ui.SUB, Ui.MEDIUM);
+                c.setPadding(Ui.dp(14), Ui.dp(7), Ui.dp(14), Ui.dp(7));
+                c.setBackground(Ui.roundStroke(Ui.CARD, 18, 0x22FFFFFF));
+                gl.addView(c, Ui.lpm(Ui.WRAP, Ui.WRAP, 0, 0, Ui.dp(8), 0));
+            }
+            hs.addView(gl);
+            panel.addView(hs);
+        }
+
+        errorBox = Ui.vbox(this);
+        panel.addView(errorBox);
+        episodesBox = Ui.vbox(this);
+        panel.addView(episodesBox);
+
+        TextView credit = Ui.text(this, "FutureGen Flix  •  Md Mishkatullah  •  FutureGen Academy", 11, 0xFF5E5875, Ui.MEDIUM);
+        credit.setGravity(Gravity.CENTER);
+        credit.setPadding(0, Ui.dp(28), 0, 0);
+        panel.addView(credit, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // ---- floating buttons
+        ImageView back = Ui.glassButton(this, Icon.BACK, 42, v -> finish());
+        FrameLayout.LayoutParams bp = Ui.flp(Ui.dp(42), Ui.dp(42), Gravity.TOP | Gravity.START);
+        bp.setMargins(Ui.dp(16), Ui.statusBar(this) + Ui.dp(8), 0, 0);
+        root.addView(back, bp);
+        heart = Ui.glassButton(this, Icon.HEART, 42, v -> {
+            boolean on = Store.get().toggleList(post);
+            setHeart(on);
+            Ui.toast(this, on ? "Added to My List" : "Removed from My List");
+        });
+        setHeart(Store.get().inList(post.id));
+        FrameLayout.LayoutParams hp = Ui.flp(Ui.dp(42), Ui.dp(42), Gravity.TOP | Gravity.END);
+        hp.setMargins(0, Ui.statusBar(this) + Ui.dp(8), Ui.dp(16), 0);
+        root.addView(heart, hp);
+
+        // ---- fixed bottom button
+        LinearLayout bottom = Ui.vbox(this);
+        bottom.setPadding(Ui.dp(20), Ui.dp(26), Ui.dp(20), Ui.dp(18));
+        bottom.setBackground(Ui.vgrad(0x0013111C, 0xFF13111C));
+        watchBtn = Ui.accentButton(this, Icon.PLAY, "Watch Now", v -> {
+            if (!post.hasContent() && errorBox.getChildCount() > 0) load(); else play();
+        });
+        bottom.addView(watchBtn, Ui.lp(Ui.MATCH, Ui.dp(56)));
+        root.addView(bottom, Ui.flp(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
+        setContentView(root);
+    }
+
+    private ImageView circleAction(int icon, View.OnClickListener l) {
+        ImageView v = Ui.iconButton(this, icon, Ui.WHITE, 40, 10, l);
+        v.setBackground(Ui.ripple(Ui.oval(Ui.CARD2), 20));
+        v.setLayoutParams(Ui.lpm(Ui.dp(40), Ui.dp(40), 0, 0, Ui.dp(10), 0));
+        return v;
+    }
+
+    private void setHeart(boolean on) {
+        heart.setImageDrawable(new Icon(on ? Icon.HEART_ON : Icon.HEART, on ? 0xFFFF4D6D : Ui.WHITE));
     }
 
     private int resumeIndex(JSONArray pl) {
@@ -227,19 +272,19 @@ public class DetailActivity extends Activity {
         return 0;
     }
 
-    private void updatePlayLabel() {
+    private void updateWatchLabel() {
         JSONArray pl = post.playlist();
         if (pl.length() == 0) {
-            playBtn.setText("Not available");
+            watchBtn.setText("Not available");
             return;
         }
         int idx = resumeIndex(pl);
         JSONObject it = pl.optJSONObject(idx);
         JSONObject e = Store.get().entry(it.optString("key"));
         boolean resume = e != null && !Store.finished(e) && e.optLong("pos") > 15000;
-        String label = resume ? "Resume" : "Play";
-        if (post.isSeries()) label += "  S" + (it.optInt("season") + 1) + ":E" + (it.optInt("episode") + 1);
-        playBtn.setText(label);
+        String label = resume ? "Resume" : "Watch Now";
+        if (post.isSeries()) label += "  •  S" + (it.optInt("season") + 1) + " E" + (it.optInt("episode") + 1);
+        watchBtn.setText(label);
         if (resume) {
             long dur = Math.max(1, e.optLong("dur"));
             progressBar.setProgress((int) (e.optLong("pos") * 1000 / dur));
@@ -313,7 +358,7 @@ public class DetailActivity extends Activity {
             r.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "FutureGenFlix/" + fn);
             DownloadManager dm = (DownloadManager) a.getSystemService(Context.DOWNLOAD_SERVICE);
             dm.enqueue(r);
-            Ui.toast(a, "Download started: " + fn);
+            Ui.toast(a, "Download started — see the Downloads tab");
         } catch (Exception e) {
             Ui.toast(a, "Download failed: " + e.getMessage());
         }
@@ -329,13 +374,13 @@ public class DetailActivity extends Activity {
         if (last != null) season = Math.min(last.optInt("season"), seasons.size() - 1);
 
         TextView h = Ui.text(this, "Episodes", 19, Ui.WHITE, Ui.BOLD);
-        h.setPadding(Ui.dp(16), Ui.dp(22), Ui.dp(16), Ui.dp(10));
+        h.setPadding(0, Ui.dp(24), 0, Ui.dp(12));
         episodesBox.addView(h);
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout chips = Ui.hbox(this);
         chips.setTag("chips");
-        chips.setPadding(Ui.dp(16), 0, Ui.dp(16), Ui.dp(6));
+        chips.setPadding(0, 0, 0, Ui.dp(8));
         hs.addView(chips);
         episodesBox.addView(hs);
         LinearLayout list = Ui.vbox(this);
@@ -353,10 +398,8 @@ public class DetailActivity extends Activity {
         chips.removeAllViews();
         for (int i = 0; i < seasons.size(); i++) {
             final int si = i;
-            String name = seasons.get(i).get(0).seasonName;
-            TextView c = Ui.text(this, name, 13.5f, i == season ? 0xFF000000 : Ui.WHITE, Ui.BOLD);
-            c.setPadding(Ui.dp(14), Ui.dp(8), Ui.dp(14), Ui.dp(8));
-            c.setBackground(Ui.ripple(i == season ? Ui.round(Ui.WHITE, 18) : Ui.roundStroke(0x00000000, 18, 0x55FFFFFF), 18));
+            TextView c = Ui.pillChip(this, seasons.get(i).get(0).seasonName, i == season);
+            if (i != season) c.setBackground(Ui.ripple(Ui.round(Ui.CARD, 20), 20));
             c.setOnClickListener(v -> {
                 season = si;
                 renderEpisodes();
@@ -368,57 +411,54 @@ public class DetailActivity extends Activity {
         int flatStart = 0;
         for (int i = 0; i < season; i++) flatStart += seasons.get(i).size();
         List<Post.Episode> eps = seasons.get(season);
-        for (int i = 0; i < eps.size(); i++) {
-            final Post.Episode ep = eps.get(i);
-            final int flat = flatStart + i;
-            list.addView(episodeRow(ep, pl, flat));
-        }
+        for (int i = 0; i < eps.size(); i++) list.addView(episodeRow(eps.get(i), pl, flatStart + i));
     }
 
     private View episodeRow(final Post.Episode ep, final JSONArray pl, final int flat) {
         LinearLayout r = Ui.hbox(this);
-        r.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(6), Ui.dp(10));
-        r.setBackground(Ui.ripple(null, 0));
+        r.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(4), Ui.dp(10));
+        r.setBackground(Ui.ripple(Ui.round(Ui.SURFACE, 16), 16));
 
-        FrameLayout num = new FrameLayout(this);
-        num.setBackground(Ui.round(Ui.CARD2, 8));
-        TextView n = Ui.text(this, String.valueOf(ep.index + 1), 17, Ui.WHITE, Ui.BLACK);
-        n.setGravity(Gravity.CENTER);
-        num.addView(n, Ui.flp(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
-        ImageView pi = Ui.icon(this, Icon.PLAY, Ui.WHITE, 18, 2);
-        pi.setBackground(Ui.oval(Ui.RED));
-        FrameLayout.LayoutParams pp = Ui.flp(Ui.dp(18), Ui.dp(18), Gravity.BOTTOM | Gravity.END);
-        pp.setMargins(0, 0, Ui.dp(4), Ui.dp(4));
-        num.addView(pi, pp);
-        r.addView(num, Ui.lp(Ui.dp(64), Ui.dp(48)));
-
-        LinearLayout tx = Ui.vbox(this);
-        tx.setPadding(Ui.dp(14), 0, Ui.dp(8), 0);
-        TextView t = Ui.text(this, ep.title, 14.5f, Ui.WHITE, Ui.MEDIUM);
-        t.setMaxLines(2);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        tx.addView(t);
+        FrameLayout th = new FrameLayout(this);
+        th.setBackground(Ui.round(Ui.CARD2, 12));
+        th.setClipToOutline(true);
+        ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        img.setAlpha(0.55f);
+        th.addView(img, Ui.flp(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+        ImageLoader.get(this).load(post.backdrop(), img, Ui.dp(110));
+        ImageView pc = Ui.playCircle(this, 30, false);
+        th.addView(pc, Ui.flp(Ui.dp(30), Ui.dp(30), Gravity.CENTER));
         JSONObject e = Store.get().entry(Store.key(post.id, ep.season, ep.index));
-        String sub = "S" + (ep.season + 1) + " · E" + (ep.index + 1);
-        if (e != null) sub += Store.finished(e) ? "  •  Watched" : "  •  " + Ui.time(e.optLong("dur") - e.optLong("pos")) + " left";
-        TextView s = Ui.text(this, sub, 12, e != null && Store.finished(e) ? 0xFF46D369 : Ui.MUTED, Ui.NORMAL);
-        s.setPadding(0, Ui.dp(3), 0, 0);
-        tx.addView(s);
         if (e != null && !Store.finished(e)) {
             ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             Ui.tint(pb);
             pb.setMax(1000);
             pb.setProgress((int) (e.optLong("pos") * 1000 / Math.max(1, e.optLong("dur"))));
-            tx.addView(pb, Ui.lpm(Ui.MATCH, Ui.dp(3), 0, Ui.dp(6), 0, 0));
+            th.addView(pb, Ui.flp(Ui.MATCH, Ui.dp(3), Gravity.BOTTOM));
         }
+        r.addView(th, Ui.lp(Ui.dp(104), Ui.dp(62)));
+
+        LinearLayout tx = Ui.vbox(this);
+        tx.setPadding(Ui.dp(12), 0, Ui.dp(4), 0);
+        TextView t = Ui.text(this, (ep.index + 1) + ". " + ep.title, 14, Ui.WHITE, Ui.BOLD);
+        t.setMaxLines(2);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        tx.addView(t);
+        String sub = "S" + (ep.season + 1) + " · E" + (ep.index + 1);
+        if (e != null) sub += Store.finished(e) ? "  •  Watched" : "  •  " + Ui.time(e.optLong("dur") - e.optLong("pos")) + " left";
+        TextView s = Ui.text(this, sub, 12, e != null && Store.finished(e) ? 0xFF46D369 : Ui.MUTED, Ui.NORMAL);
+        s.setPadding(0, Ui.dp(3), 0, 0);
+        tx.addView(s);
         r.addView(tx, Ui.lp(0, Ui.WRAP, 1));
-        r.addView(Ui.iconButton(this, Icon.DOWNLOAD, Ui.SUB, 44, 11,
+        r.addView(Ui.iconButton(this, Icon.DOWNLOAD, Ui.SUB, 42, 11,
                 v -> download(this, ep.url, post.displayName() + " S" + (ep.season + 1) + "E" + (ep.index + 1))));
         r.setOnClickListener(v -> PlayerActivity.start(this, post, pl, flat));
         r.setOnLongClickListener(v -> {
             PlayerActivity.openExternal(this, ep.url, ep.title);
             return true;
         });
+        r.setLayoutParams(Ui.lpm(Ui.MATCH, Ui.WRAP, 0, 0, 0, Ui.dp(10)));
         return r;
     }
 }

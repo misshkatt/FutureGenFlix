@@ -21,17 +21,17 @@ public class SplashActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Ui.darkWindow(this, true);
-        getWindow().setNavigationBarColor(Color.BLACK);
+        getWindow().setNavigationBarColor(0xFF2A1458);
 
         FrameLayout root = new FrameLayout(this);
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF000000, 0xFF0A0A0F, 0xFF1A0003}));
+                new int[]{0xFF0B0914, 0xFF13111C, 0xFF2A1458}));
 
         // soft red glow behind the logo
         View glow = new View(this);
         GradientDrawable g = new GradientDrawable();
         g.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        g.setColors(new int[]{0x66E50914, 0x00E50914});
+        g.setColors(new int[]{0x668B3DFF, 0x008B3DFF});
         g.setGradientRadius(Ui.dp(190));
         glow.setBackground(g);
         root.addView(glow, Ui.flp(Ui.dp(420), Ui.dp(420), Gravity.CENTER));
@@ -39,18 +39,14 @@ public class SplashActivity extends Activity {
         LinearLayout center = Ui.vbox(this);
         center.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        TextView mark = Ui.text(this, "F", 64, Ui.WHITE, Ui.BLACK);
-        mark.setGravity(Gravity.CENTER);
-        mark.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFFFF2A35, 0xFFB0060F}));
-        ((GradientDrawable) mark.getBackground()).setCornerRadius(Ui.dp(26));
+        View mark = Ui.logo(this, 120);
         mark.setElevation(Ui.dp(12));
-        center.addView(mark, Ui.lp(Ui.dp(116), Ui.dp(116)));
+        center.addView(mark, Ui.lp(Ui.dp(120), Ui.dp(120)));
 
-        TextView name = Ui.text(this, "FUTUREGEN", 34, Ui.RED, Ui.BLACK);
-        name.setLetterSpacing(0.08f);
+        TextView name = Ui.text(this, "FutureGen", 36, Ui.WHITE, Ui.BLACK);
         name.setPadding(0, Ui.dp(22), 0, 0);
         center.addView(name);
-        TextView flix = Ui.text(this, "F L I X", 15, Ui.WHITE, Ui.BOLD);
+        TextView flix = Ui.text(this, "F L I X", 15, Ui.ACCENT2, Ui.BOLD);
         flix.setLetterSpacing(0.35f);
         center.addView(flix);
         TextView tag = Ui.text(this, "Movies & Series from Circle FTP", 13, Ui.MUTED, Ui.NORMAL);
@@ -66,7 +62,7 @@ public class SplashActivity extends Activity {
         TextView dev = Ui.text(this, "Md Mishkatullah", 20, Ui.WHITE, Ui.BOLD);
         dev.setPadding(0, Ui.dp(6), 0, Ui.dp(2));
         credit.addView(dev);
-        TextView org = Ui.text(this, "FutureGen Academy", 14, Ui.RED, Ui.BOLD);
+        TextView org = Ui.text(this, "FutureGen Academy", 14, Ui.ACCENT, Ui.BOLD);
         org.setLetterSpacing(0.04f);
         credit.addView(org);
         FrameLayout.LayoutParams cp = Ui.flp(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);

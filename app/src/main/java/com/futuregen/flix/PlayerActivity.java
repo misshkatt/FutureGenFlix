@@ -2,21 +2,20 @@ package com.futuregen.flix;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DownloadManager;
 import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.media.AudioAttributes;
 import android.media.AudioManager;
-import android.media.MediaFormat;
-import android.media.MediaPlayer;
-import android.media.TimedText;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Rational;
@@ -24,8 +23,6 @@ import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -37,27 +34,31 @@ import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.MediaPlayer;
+import org.videolan.libvlc.util.VLCVideoLayout;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
- * Full-screen player on the platform MediaPlayer: audio-track (dual audio) switching, embedded and
- * external subtitles, gestures (brightness, volume, seek, double-tap), speed, aspect, lock,
- * picture-in-picture, sleep timer, resume and auto next episode.
+ * Full-screen player built on the VLC engine (libVLC): plays every format and every audio codec
+ * (AC3, E-AC3, DTS...), switches audio tracks (dual audio) and subtitles, audio/subtitle sync,
+ * volume boost, gestures, speed, aspect, lock, picture-in-picture, sleep timer, resume and auto next.
  */
-public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
+public class PlayerActivity extends Activity {
 
     // ---------------------------------------------------------------- launching
 
     public static void start(Activity a, Post post, JSONArray playlist, int index) {
         if (Store.get().bool("external", false)) {
             JSONObject it = playlist.optJSONObject(index);
-            openExternal(a, it.optString("url"), it.optString("title"));
-            return;
+            if (!it.optString("url").startsWith("dm:")) {
+                openExternal(a, it.optString("url"), it.optString("title"));
+                return;
+            }
         }
         Intent i = new Intent(a, PlayerActivity.class);
         if (post != null) i.putExtra("post", post.brief().toString());
@@ -87,14 +88,40 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         start(a, null, pl, index);
     }
 
+    /** Opens the link in the VLC app (or any installed video player). */
     public static void openExternal(Activity a, String url, String title) {
+        if (url == null || url.startsWith("dm:")) {
+            Ui.toast(a, "This file is already downloaded — play it here in the app");
+            return;
+        }
+        Uri u = Uri.parse(Api.fixUrl(url));
+        Intent vlc = new Intent(Intent.ACTION_VIEW);
+        vlc.setPackage("org.videolan.vlc");
+        vlc.setDataAndTypeAndNormalize(u, "video/*");
+        vlc.putExtra("title", title);
+        try {
+            a.startActivity(vlc);
+            return;
+        } catch (Exception ignored) {
+            // VLC not installed: fall back to any player
+        }
         try {
             Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(Uri.parse(Api.fixUrl(url)), "video/*");
+            i.setDataAndType(u, "video/*");
             i.putExtra("title", title);
-            a.startActivity(Intent.createChooser(i, "Open with (VLC / MX Player)"));
+            a.startActivity(Intent.createChooser(i, "Open with"));
         } catch (Exception e) {
-            Ui.toast(a, "No external video player found. Install VLC or MX Player.");
+            new AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("No video player found")
+                    .setMessage("Install VLC from the Play Store to open videos outside the app.")
+                    .setPositiveButton("Get VLC", (d, w) -> {
+                        try {
+                            a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=org.videolan.vlc")));
+                        } catch (Exception ex) {
+                            a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=org.videolan.vlc")));
+                        }
+                    })
+                    .setNegativeButton("Close", null).show();
         }
     }
 
@@ -106,18 +133,19 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private int index;
     private String url, title, label, key;
 
+    private LibVLC vlc;
     private MediaPlayer mp;
-    private boolean prepared, wantPlay = true, locked, userSeeking, controlsShown, inPip;
+    private VLCVideoLayout videoLayout;
+    private ParcelFileDescriptor pfd;
+    private boolean attached, started, wantPlay = true, locked, userSeeking, controlsShown, inPip, audioApplied, ended;
     private long resumePos, duration;
-    private int videoW, videoH, aspect, ticks;
+    private int aspect, ticks, mpVolume = 100;
     private float speed = 1f;
-    private List<Srt.Cue> cues;
     private final List<Api.Entry> extSubs = new ArrayList<>();
     private long sleepAt;
 
     private FrameLayout root, controls;
-    private SurfaceView surface;
-    private TextView tvTitle, tvLabel, tvPos, tvDur, tvCenter, tvSubtitle, tvAspect, tvSpeed, tvNext;
+    private TextView tvTitle, tvLabel, tvPos, tvDur, tvCenter, tvAspect, tvSpeed;
     private ImageView btnPlay, lockBadge;
     private LinearLayout nextBtn;
     private SeekBar seek;
@@ -125,14 +153,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private AudioManager am;
     private GestureDetector gd;
 
-    // gestures
     private static final int G_NONE = 0, G_BRIGHT = 1, G_VOL = 2, G_SEEK = 3;
     private int gMode;
-    private float gx, gy, gBright;
-    private int gVol;
+    private float gx, gy, gBright, gVolLevel;
     private long gPos, gTarget;
 
-    private static final String[] ASPECTS = {"Fit", "Zoom", "Stretch", "16:9", "4:3"};
+    private static final String[] ASPECTS = {"Best fit", "Fit screen", "Fill", "16:9", "4:3", "Original"};
     private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
 
     @Override
@@ -154,11 +180,27 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             return;
         }
         index = getIntent().getIntExtra("index", 0);
-        aspect = Store.get().integer("aspect", 0);
+        aspect = Store.get().integer("vlcAspect", 0);
         buildUi();
         hideSystemUi();
+        createVlc();
         loadItem(index);
-        surface.getHolder().addCallback(this);
+    }
+
+    private void createVlc() {
+        ArrayList<String> o = new ArrayList<>();
+        o.add("--http-reconnect");
+        o.add("--network-caching=" + Store.get().integer("cache", 3000));
+        o.add("--audio-time-stretch");
+        o.add("--avcodec-skiploopfilter=1");
+        int s = Store.get().integer("subSize", 1);
+        o.add("--freetype-rel-fontsize=" + (s == 0 ? 20 : s == 2 ? 13 : s == 3 ? 10 : 16));
+        o.add("--freetype-background-opacity=110");
+        o.add("--freetype-outline-thickness=4");
+        o.add("--subsdec-encoding=UTF-8");
+        vlc = new LibVLC(this, o);
+        mp = new MediaPlayer(vlc);
+        mp.setEventListener(this::onVlcEvent);
     }
 
     @Override
@@ -168,12 +210,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             String pb = intent.getStringExtra("post");
             JSONArray pl = new JSONArray(intent.getStringExtra("playlist"));
             saveProgress();
-            release();
             postBrief = pb == null ? null : new JSONObject(pb);
             playlist = pl;
             wantPlay = true;
             loadItem(intent.getIntExtra("index", 0));
-            if (surface.getHolder().getSurface() != null && surface.getHolder().getSurface().isValid()) initPlayer();
+            if (attached) startItem();
         } catch (Exception ignored) {
         }
     }
@@ -186,15 +227,91 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         label = it.optString("label");
         key = it.optString("key");
         resumePos = Store.get().position(key);
+        duration = 0;
+        audioApplied = false;
+        ended = false;
+        started = false;
         tvTitle.setText(title);
         tvLabel.setText(label);
         tvLabel.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
         nextBtn.setVisibility(index + 1 < playlist.length() ? View.VISIBLE : View.GONE);
-        cues = null;
+        seek.setProgress(0);
+        tvPos.setText("00:00");
+        tvDur.setText("00:00");
         extSubs.clear();
-        tvSubtitle.setText("");
-        tvSubtitle.setVisibility(View.GONE);
         findSubtitleFiles();
+    }
+
+    /** Opens the current item in the VLC engine. */
+    private void startItem() {
+        if (mp == null) return;
+        spinner.setVisibility(View.VISIBLE);
+        closePfd();
+        try {
+            Media media;
+            if (url.startsWith("dm:")) {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                pfd = dm.openDownloadedFile(Long.parseLong(url.substring(3)));
+                media = new Media(vlc, pfd.getFileDescriptor());
+            } else {
+                media = new Media(vlc, Uri.parse(Api.fixUrl(url)));
+            }
+            boolean hw = Store.get().integer("hw", 0) == 0;
+            media.setHWDecoderEnabled(hw, false);
+            if (resumePos > 5000) media.addOption(":start-time=" + String.format(Locale.US, "%.2f", resumePos / 1000.0));
+            mp.setMedia(media);
+            media.release();
+            mp.play();
+            started = true;
+            if (!wantPlay) h.postDelayed(() -> { if (mp != null) mp.pause(); }, 600);
+            if (resumePos > 5000) Ui.toast(this, "Resumed from " + Ui.time(resumePos));
+            applyScale();
+            h.removeCallbacks(tick);
+            h.post(tick);
+        } catch (Exception e) {
+            onPlayError();
+        }
+    }
+
+    private void closePfd() {
+        if (pfd != null) {
+            try { pfd.close(); } catch (Exception ignored) { }
+            pfd = null;
+        }
+    }
+
+    private void onVlcEvent(MediaPlayer.Event e) {
+        if (mp == null) return;
+        switch (e.type) {
+            case MediaPlayer.Event.Buffering:
+                spinner.setVisibility(e.getBuffering() < 100f ? View.VISIBLE : View.GONE);
+                break;
+            case MediaPlayer.Event.Playing:
+                spinner.setVisibility(View.GONE);
+                if (speed != 1f) mp.setRate(speed);
+                if (mpVolume != 100) mp.setVolume(mpVolume);
+                updatePlayIcon();
+                scheduleHide();
+                if (!audioApplied) h.postDelayed(this::applyPreferredAudio, 700);
+                break;
+            case MediaPlayer.Event.Paused:
+            case MediaPlayer.Event.Stopped:
+                updatePlayIcon();
+                break;
+            case MediaPlayer.Event.LengthChanged:
+                duration = e.getLengthChanged();
+                seek.setMax((int) Math.max(0, duration));
+                tvDur.setText(Ui.time(duration));
+                break;
+            case MediaPlayer.Event.EndReached:
+                onCompleted();
+                break;
+            case MediaPlayer.Event.EncounteredError:
+                onPlayError();
+                break;
+            default:
+                break;
+        }
     }
 
     // ---------------------------------------------------------------- UI
@@ -202,26 +319,16 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void buildUi() {
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
-        surface = new SurfaceView(this);
-        root.addView(surface, Ui.flp(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
-
-        tvSubtitle = Ui.text(this, "", subtitleSize(), Ui.WHITE, Ui.MEDIUM);
-        tvSubtitle.setGravity(Gravity.CENTER);
-        tvSubtitle.setShadowLayer(6, 0, 2, 0xFF000000);
-        tvSubtitle.setBackground(Ui.round(0x66000000, 6));
-        tvSubtitle.setPadding(Ui.dp(10), Ui.dp(3), Ui.dp(10), Ui.dp(3));
-        tvSubtitle.setVisibility(View.GONE);
-        FrameLayout.LayoutParams sp = Ui.flp(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        sp.setMargins(Ui.dp(40), 0, Ui.dp(40), Ui.dp(34));
-        root.addView(tvSubtitle, sp);
+        videoLayout = new VLCVideoLayout(this);
+        root.addView(videoLayout, Ui.flp(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
 
         spinner = new ProgressBar(this);
-        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.RED));
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT2));
         root.addView(spinner, Ui.flp(Ui.dp(56), Ui.dp(56), Gravity.CENTER));
 
         tvCenter = Ui.text(this, "", 17, Ui.WHITE, Ui.BOLD);
         tvCenter.setGravity(Gravity.CENTER);
-        tvCenter.setBackground(Ui.round(0xB3000000, 14));
+        tvCenter.setBackground(Ui.round(0xCC1B1430, 16));
         tvCenter.setPadding(Ui.dp(18), Ui.dp(12), Ui.dp(18), Ui.dp(12));
         tvCenter.setVisibility(View.GONE);
         tvCenter.setCompoundDrawablePadding(Ui.dp(10));
@@ -239,7 +346,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             showControls();
             Ui.toast(this, "Screen unlocked");
         });
-        lockBadge.setBackground(Ui.ripple(Ui.oval(0x99000000), 26));
+        lockBadge.setBackground(Ui.ripple(Ui.accentGrad(26), 26));
         lockBadge.setVisibility(View.GONE);
         FrameLayout.LayoutParams lp = Ui.flp(Ui.dp(52), Ui.dp(52), Gravity.START | Gravity.CENTER_VERTICAL);
         lp.leftMargin = Ui.dp(34);
@@ -258,7 +365,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
 
             @Override public boolean onDoubleTap(MotionEvent e) {
-                if (locked || !prepared) return true;
+                if (locked) return true;
                 float w = root.getWidth();
                 if (e.getX() < w / 3) skip(-10000);
                 else if (e.getX() > w * 2 / 3) skip(10000);
@@ -271,9 +378,6 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             gd.onTouchEvent(e);
             return true;
         });
-        root.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> {
-            if (r - l != or - ol || bt - t != ob - ot) layoutVideo();
-        });
         setContentView(root);
     }
 
@@ -283,9 +387,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         controls.addView(top, Ui.flp(Ui.MATCH, Ui.dp(120), Gravity.TOP));
         View bottom = new View(this);
         bottom.setBackground(Ui.vgrad(0x00000000, 0xE6000000));
-        controls.addView(bottom, Ui.flp(Ui.MATCH, Ui.dp(170), Gravity.BOTTOM));
+        controls.addView(bottom, Ui.flp(Ui.MATCH, Ui.dp(180), Gravity.BOTTOM));
 
-        // top bar
         LinearLayout tb = Ui.hbox(this);
         tb.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), 0);
         tb.addView(Ui.iconButton(this, Icon.BACK, Ui.WHITE, 46, 11, v -> finish()));
@@ -306,27 +409,26 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         tb.addView(Ui.iconButton(this, Icon.MORE, Ui.WHITE, 46, 11, v -> showMore()));
         controls.addView(tb, Ui.flp(Ui.MATCH, Ui.WRAP, Gravity.TOP));
 
-        // center
         LinearLayout center = Ui.hbox(this);
         center.setGravity(Gravity.CENTER);
         center.addView(Ui.iconButton(this, Icon.REW, Ui.WHITE, 60, 12, v -> skip(-10000)));
-        btnPlay = Ui.iconButton(this, Icon.PAUSE, Ui.WHITE, 78, 18, v -> togglePlay());
-        btnPlay.setBackground(Ui.ripple(Ui.oval(0x40000000), 39));
-        center.addView(btnPlay, Ui.lpm(Ui.dp(78), Ui.dp(78), Ui.dp(44), 0, Ui.dp(44), 0));
+        btnPlay = Ui.iconButton(this, Icon.PAUSE, Ui.WHITE, 76, 20, v -> togglePlay());
+        btnPlay.setBackground(Ui.ripple(Ui.grad(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, Ui.ACCENT2, Ui.ACCENT_DARK), 38));
+        ((android.graphics.drawable.GradientDrawable) ((android.graphics.drawable.RippleDrawable) btnPlay.getBackground()).getDrawable(0))
+                .setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        center.addView(btnPlay, Ui.lpm(Ui.dp(76), Ui.dp(76), Ui.dp(44), 0, Ui.dp(44), 0));
         center.addView(Ui.iconButton(this, Icon.FWD, Ui.WHITE, 60, 12, v -> skip(10000)));
         controls.addView(center, Ui.flp(Ui.WRAP, Ui.WRAP, Gravity.CENTER));
 
-        // bottom: seekbar + labelled buttons
         LinearLayout bb = Ui.vbox(this);
         bb.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(10));
         LinearLayout sr = Ui.hbox(this);
         tvPos = Ui.text(this, "00:00", 12.5f, Ui.WHITE, Ui.MEDIUM);
         sr.addView(tvPos);
         seek = new SeekBar(this);
-        seek.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.RED));
-        seek.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.RED));
-        seek.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0x88FFFFFF));
-        seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55FFFFFF));
+        seek.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT2));
+        seek.setThumbTintList(ColorStateList.valueOf(Ui.WHITE));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x55FFFFFF));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 if (fromUser) tvPos.setText(Ui.time(p));
@@ -339,7 +441,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
             @Override public void onStopTrackingTouch(SeekBar s) {
                 userSeeking = false;
-                if (prepared) mp.seekTo(s.getProgress());
+                if (mp != null) mp.setTime(s.getProgress());
                 scheduleHide();
             }
         });
@@ -359,7 +461,6 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         btns.addView(spd);
         btns.addView(barButton(Icon.AUDIO, "Audio & Subtitles", v -> showAudio()));
         nextBtn = barButton(Icon.NEXT, "Next Episode", v -> playNext());
-        tvNext = (TextView) nextBtn.getChildAt(1);
         btns.addView(nextBtn);
         bb.addView(btns);
         controls.addView(bb, Ui.flp(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
@@ -402,7 +503,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     private void scheduleHide() {
         h.removeCallbacks(autoHide);
-        if (prepared && mp != null && mp.isPlaying()) h.postDelayed(autoHide, 4000);
+        if (mp != null && mp.isPlaying()) h.postDelayed(autoHide, 4000);
     }
 
     private void hideSystemUi() {
@@ -427,92 +528,23 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         h.postDelayed(hideCenter, 900);
     }
 
-    // ---------------------------------------------------------------- player
-
-    @Override public void surfaceCreated(SurfaceHolder holder) {
-        if (mp == null) initPlayer(); else mp.setDisplay(holder);
-    }
-
-    @Override public void surfaceChanged(SurfaceHolder holder, int f, int w, int hh) { }
-
-    @Override public void surfaceDestroyed(SurfaceHolder holder) {
-        saveProgress();
-        if (mp != null) {
-            resumePos = prepared ? mp.getCurrentPosition() : resumePos;
-        }
-        release();
-    }
-
-    private void initPlayer() {
-        prepared = false;
-        spinner.setVisibility(View.VISIBLE);
-        mp = new MediaPlayer();
-        try {
-            mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build());
-            Map<String, String> headers = new HashMap<>();
-            headers.put("User-Agent", "FutureGenFlix/1.0 (Android)");
-            mp.setDataSource(this, Uri.parse(Api.fixUrl(url)), headers);
-            mp.setDisplay(surface.getHolder());
-            mp.setScreenOnWhilePlaying(true);
-            mp.setOnPreparedListener(this::onPrepared);
-            mp.setOnVideoSizeChangedListener((p, w, hh) -> {
-                videoW = w;
-                videoH = hh;
-                layoutVideo();
-            });
-            mp.setOnBufferingUpdateListener((p, pct) -> seek.setSecondaryProgress((int) (duration * pct / 100)));
-            mp.setOnInfoListener((p, what, extra) -> {
-                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) spinner.setVisibility(View.VISIBLE);
-                else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)
-                    spinner.setVisibility(View.GONE);
-                return false;
-            });
-            mp.setOnTimedTextListener(this::onTimedText);
-            mp.setOnCompletionListener(p -> onCompleted());
-            mp.setOnErrorListener((p, what, extra) -> {
-                onPlayError(what, extra);
-                return true;
-            });
-            mp.prepareAsync();
-        } catch (Exception e) {
-            onPlayError(-1, 0);
-        }
-    }
-
-    private void onPrepared(MediaPlayer p) {
-        prepared = true;
-        spinner.setVisibility(View.GONE);
-        duration = p.getDuration();
-        seek.setMax((int) Math.max(0, duration));
-        tvDur.setText(Ui.time(duration));
-        if (resumePos > 5000 && (duration <= 0 || resumePos < duration - 8000)) {
-            p.seekTo((int) resumePos);
-            if (ticks == 0) Ui.toast(this, "Resumed from " + Ui.time(resumePos));
-        }
-        applyPreferredAudio();
-        if (wantPlay) {
-            p.start();
-            if (speed != 1f) applySpeed(speed);
-        }
-        updatePlayIcon();
-        showControls();
-        h.removeCallbacks(tick);
-        h.post(tick);
-    }
+    // ---------------------------------------------------------------- playback
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            if (mp != null && prepared) {
-                long pos = mp.getCurrentPosition();
-                if (!userSeeking) {
+            if (mp != null && started) {
+                long pos = mp.getTime();
+                if (duration <= 0) {
+                    long len = mp.getLength();
+                    if (len > 0) {
+                        duration = len;
+                        seek.setMax((int) len);
+                        tvDur.setText(Ui.time(len));
+                    }
+                }
+                if (!userSeeking && pos >= 0) {
                     seek.setProgress((int) pos);
                     tvPos.setText(Ui.time(pos));
-                }
-                if (cues != null) {
-                    String s = Srt.at(cues, pos);
-                    tvSubtitle.setText(s);
-                    tvSubtitle.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
                 }
                 if (++ticks % 20 == 0) saveProgress();
                 if (sleepAt > 0 && System.currentTimeMillis() > sleepAt) {
@@ -525,17 +557,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }
     };
 
-    private void onTimedText(MediaPlayer p, TimedText t) {
-        if (cues != null) return;
-        String s = t == null || t.getText() == null ? "" : t.getText().trim();
-        tvSubtitle.setText(s);
-        tvSubtitle.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
-    }
-
     private void onCompleted() {
-        if (mp != null && prepared) {
-            Store.get().saveProgress(key, meta(), duration, duration);
-        }
+        ended = true;
+        if (duration > 0) Store.get().saveProgress(key, meta(), duration, duration);
         if (index + 1 < playlist.length() && Store.get().bool("autonext", true)) {
             flash(Icon.NEXT, "Playing next episode");
             h.postDelayed(this::playNext, 1200);
@@ -545,33 +569,25 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
-    private void onPlayError(int what, int extra) {
+    private void onPlayError() {
         spinner.setVisibility(View.GONE);
         if (isFinishing()) return;
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Can't play this video")
-                .setMessage("This file could not be played by the built-in player (format/codec not supported by your phone, "
-                        + "or the Circle server is not reachable).\n\nTry opening it in VLC or MX Player.\n\nError: " + what + "/" + extra)
-                .setPositiveButton("Open in VLC / MX", (d, w) -> {
+                .setMessage("The video could not be opened. Usually this means the Circle server is not reachable "
+                        + "right now (check that you are on Circle Network), or the link has moved.\n\n"
+                        + "You can retry, switch the decoder in Settings, or open it in the VLC app.")
+                .setPositiveButton("Retry", (d, w) -> {
+                    resumePos = Math.max(resumePos, mp != null ? mp.getTime() : 0);
+                    startItem();
+                })
+                .setNeutralButton("Open in VLC", (d, w) -> {
                     openExternal(this, url, title);
                     finish();
-                })
-                .setNeutralButton("Retry", (d, w) -> {
-                    release();
-                    initPlayer();
                 })
                 .setNegativeButton("Close", (d, w) -> finish())
                 .setCancelable(false)
                 .show();
-    }
-
-    private void release() {
-        h.removeCallbacks(tick);
-        if (mp != null) {
-            try { mp.release(); } catch (Exception ignored) { }
-            mp = null;
-        }
-        prepared = false;
     }
 
     private JSONObject meta() {
@@ -596,79 +612,68 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private void saveProgress() {
-        if (mp == null || !prepared || duration <= 0) return;
-        try {
-            Store.get().saveProgress(key, meta(), mp.getCurrentPosition(), duration);
-        } catch (Exception ignored) {
-        }
+        if (mp == null || !started || duration <= 0 || ended) return;
+        long pos = mp.getTime();
+        if (pos > 0) Store.get().saveProgress(key, meta(), pos, duration);
     }
 
     private void togglePlay() {
-        if (mp == null || !prepared) return;
+        if (mp == null) return;
+        if (ended) {
+            ended = false;
+            resumePos = 0;
+            startItem();
+            return;
+        }
         if (mp.isPlaying()) {
             mp.pause();
             wantPlay = false;
             saveProgress();
             h.removeCallbacks(autoHide);
         } else {
-            mp.start();
+            mp.play();
             wantPlay = true;
             scheduleHide();
         }
-        updatePlayIcon();
+        h.postDelayed(this::updatePlayIcon, 150);
     }
 
     private void updatePlayIcon() {
-        boolean playing = mp != null && prepared && mp.isPlaying();
+        boolean playing = mp != null && mp.isPlaying();
         btnPlay.setImageDrawable(new Icon(playing ? Icon.PAUSE : Icon.PLAY, Ui.WHITE));
     }
 
     private void skip(long ms) {
-        if (mp == null || !prepared) return;
-        long t = Math.max(0, Math.min(duration, mp.getCurrentPosition() + ms));
-        mp.seekTo((int) t);
+        if (mp == null) return;
+        long t = Math.max(0, mp.getTime() + ms);
+        if (duration > 0) t = Math.min(duration - 500, t);
+        mp.setTime(t);
         flash(ms < 0 ? Icon.REW : Icon.FWD, (ms < 0 ? "- " : "+ ") + Math.abs(ms / 1000) + "s");
     }
 
     private void playNext() {
         if (index + 1 >= playlist.length()) return;
         saveProgress();
-        release();
         loadItem(index + 1);
         wantPlay = true;
-        resumePos = Store.get().position(key);
-        initPlayer();
+        startItem();
     }
 
-    // ---------------------------------------------------------------- video layout
+    // ---------------------------------------------------------------- aspect & lock
 
-    private void layoutVideo() {
-        int W = root.getWidth(), H = root.getHeight();
-        if (W == 0 || H == 0 || videoW == 0 || videoH == 0) return;
-        float vr = videoW / (float) videoH;
-        if (aspect == 3) vr = 16f / 9f;
-        if (aspect == 4) vr = 4f / 3f;
-        int w, hgt;
-        if (aspect == 2) {
-            w = W;
-            hgt = H;
-        } else if (aspect == 1) {
-            if (W / (float) H > vr) { w = W; hgt = Math.round(W / vr); } else { hgt = H; w = Math.round(H * vr); }
-        } else {
-            if (W / (float) H > vr) { hgt = H; w = Math.round(H * vr); } else { w = W; hgt = Math.round(W / vr); }
-        }
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) surface.getLayoutParams();
-        lp.width = w;
-        lp.height = hgt;
-        lp.gravity = Gravity.CENTER;
-        surface.setLayoutParams(lp);
+    private void applyScale() {
+        if (mp == null) return;
+        MediaPlayer.ScaleType[] t = {MediaPlayer.ScaleType.SURFACE_BEST_FIT, MediaPlayer.ScaleType.SURFACE_FIT_SCREEN,
+                MediaPlayer.ScaleType.SURFACE_FILL, MediaPlayer.ScaleType.SURFACE_16_9, MediaPlayer.ScaleType.SURFACE_4_3,
+                MediaPlayer.ScaleType.SURFACE_ORIGINAL};
+        mp.setVideoScale(t[aspect]);
     }
 
     private void cycleAspect() {
         aspect = (aspect + 1) % ASPECTS.length;
-        Store.get().put("aspect", aspect);
+        Store.get().put("vlcAspect", aspect);
         tvAspect.setText(ASPECTS[aspect]);
-        layoutVideo();
+        applyScale();
         flash(Icon.ASPECT, ASPECTS[aspect]);
         scheduleHide();
     }
@@ -683,133 +688,89 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     // ---------------------------------------------------------------- tracks
 
-    private static final Map<String, String> LANGS = new HashMap<>();
+    private static final String[][] LANG_WORDS = {
+            {"Bengali", "bengali", "bangla", "ben", "bn"}, {"Hindi", "hindi", "hin"}, {"English", "english", "eng"},
+            {"Tamil", "tamil", "tam"}, {"Telugu", "telugu", "tel"}, {"Japanese", "japanese", "jpn"}, {"Korean", "korean", "kor"}};
 
-    static {
-        String[] m = {"ben", "Bengali", "bn", "Bengali", "bng", "Bengali", "hin", "Hindi", "hi", "Hindi", "eng", "English", "en", "English",
-                "tam", "Tamil", "ta", "Tamil", "tel", "Telugu", "te", "Telugu", "mal", "Malayalam", "ml", "Malayalam",
-                "kan", "Kannada", "kn", "Kannada", "urd", "Urdu", "ur", "Urdu", "jpn", "Japanese", "ja", "Japanese",
-                "kor", "Korean", "ko", "Korean", "chi", "Chinese", "zho", "Chinese", "zh", "Chinese", "spa", "Spanish",
-                "es", "Spanish", "fre", "French", "fra", "French", "fr", "French", "ger", "German", "deu", "German",
-                "de", "German", "ara", "Arabic", "ar", "Arabic", "rus", "Russian", "ru", "Russian", "ita", "Italian",
-                "it", "Italian", "por", "Portuguese", "pt", "Portuguese", "tur", "Turkish", "tr", "Turkish",
-                "ind", "Indonesian", "id", "Indonesian", "tha", "Thai", "th", "Thai", "pan", "Punjabi", "pa", "Punjabi",
-                "mar", "Marathi", "mr", "Marathi", "guj", "Gujarati", "gu", "Gujarati"};
-        for (int i = 0; i < m.length; i += 2) LANGS.put(m[i], m[i + 1]);
+    private static boolean matchesLang(String trackName, String pref) {
+        String n = trackName.toLowerCase(Locale.US);
+        for (String[] l : LANG_WORDS) {
+            if (!l[0].equalsIgnoreCase(pref)) continue;
+            for (int i = 1; i < l.length; i++) {
+                String w = l[i];
+                if (w.length() <= 3 ? n.matches(".*\\b" + w + "\\b.*") : n.contains(w)) return true;
+            }
+        }
+        return n.contains(pref.toLowerCase(Locale.US));
     }
 
-    static String langName(String code) {
-        if (code == null) return "Unknown";
-        String c = code.trim().toLowerCase(Locale.US);
-        if (c.isEmpty() || c.equals("und") || c.equals("unknown")) return "Unknown";
-        if (LANGS.containsKey(c)) return LANGS.get(c);
-        try {
-            String n = new Locale(c).getDisplayLanguage(Locale.ENGLISH);
-            if (n != null && !n.isEmpty() && !n.equalsIgnoreCase(c)) return n;
-        } catch (Exception ignored) {
-        }
-        return code;
+    private static String langOf(String trackName) {
+        for (String[] l : LANG_WORDS) if (matchesLang(trackName, l[0])) return l[0];
+        return "";
     }
 
-    private static String fmtInfo(MediaPlayer.TrackInfo t) {
-        if (Build.VERSION.SDK_INT < 19) return "";
-        try {
-            MediaFormat f = t.getFormat();
-            if (f == null) return "";
-            StringBuilder b = new StringBuilder();
-            if (f.containsKey(MediaFormat.KEY_MIME)) {
-                String mime = f.getString(MediaFormat.KEY_MIME);
-                if (mime != null) {
-                    String s = mime.substring(mime.indexOf('/') + 1).toUpperCase(Locale.US);
-                    if (s.startsWith("MP4A")) s = "AAC";
-                    if (s.equals("EAC3")) s = "E-AC3";
-                    if (s.contains("SUBRIP") || s.contains("3GPP")) s = "SRT";
-                    b.append(s);
-                }
-            }
-            if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                int ch = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-                if (b.length() > 0) b.append(" ");
-                b.append(ch == 6 ? "5.1" : ch == 8 ? "7.1" : ch == 2 ? "Stereo" : ch == 1 ? "Mono" : ch + "ch");
-            }
-            return b.toString();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private void showAudio() {
-        if (mp == null || !prepared) {
-            Ui.toast(this, "Please wait, video is loading...");
-            return;
-        }
-        MediaPlayer.TrackInfo[] tr;
-        try { tr = mp.getTrackInfo(); } catch (Exception e) { tr = new MediaPlayer.TrackInfo[0]; }
-        final List<Integer> idx = new ArrayList<>();
-        final List<String> langs = new ArrayList<>();
-        List<String> labels = new ArrayList<>();
-        int sel = -1, cur = -1;
-        try { cur = mp.getSelectedTrack(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO); } catch (Exception ignored) { }
-        for (int i = 0; i < tr.length; i++) {
-            if (tr[i].getTrackType() != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) continue;
-            String info = fmtInfo(tr[i]);
-            langs.add(tr[i].getLanguage());
-            labels.add("Audio " + (idx.size() + 1) + "  —  " + langName(tr[i].getLanguage()) + (info.isEmpty() ? "" : "   (" + info + ")"));
-            if (i == cur) sel = idx.size();
-            idx.add(i);
-        }
-        if (labels.isEmpty()) {
-            Ui.toast(this, "No switchable audio tracks found in this file");
-            return;
-        }
-        if (sel < 0) sel = 0;
-        final int audioCount = labels.size();
-        labels.add("Subtitles...");
-        h.removeCallbacks(autoHide);
-        Ui.sheet(this, audioCount > 1 ? "Audio (" + audioCount + " languages)" : "Audio", labels, sel, i -> {
-            if (i >= audioCount) {
-                showSubtitles();
-                return;
-            }
-            try {
-                long pos = mp.getCurrentPosition();
-                mp.selectTrack(idx.get(i));
-                mp.seekTo((int) pos);
-                Store.get().put("lastAudio", langName(langs.get(i)));
-                flash(Icon.AUDIO, langName(langs.get(i)));
-            } catch (Exception e) {
-                Ui.toast(this, "Could not switch audio on this device. Try VLC / MX Player.");
-            }
-            scheduleHide();
-        });
-    }
-
-    /** Picks the user's preferred language track when a file has several (dual audio). */
+    /** Picks the user's preferred language when a file has several audio tracks (dual audio). */
     private void applyPreferredAudio() {
+        if (mp == null || audioApplied) return;
+        MediaPlayer.TrackDescription[] tr = mp.getAudioTracks();
+        if (tr == null || tr.length == 0) {
+            if (mp.isPlaying()) h.postDelayed(this::applyPreferredAudio, 1500);
+            return;
+        }
+        audioApplied = true;
         String pref = Store.get().str("audioLang", "last");
         if (pref.equals("default")) return;
         if (pref.equals("last")) pref = Store.get().str("lastAudio", "");
         if (pref.isEmpty()) return;
-        try {
-            MediaPlayer.TrackInfo[] tr = mp.getTrackInfo();
-            int cur = mp.getSelectedTrack(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO);
-            int count = 0;
-            for (MediaPlayer.TrackInfo t : tr) if (t.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) count++;
-            if (count < 2) return;
-            for (int i = 0; i < tr.length; i++) {
-                if (tr[i].getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO
-                        && langName(tr[i].getLanguage()).equalsIgnoreCase(pref)) {
-                    if (i != cur) mp.selectTrack(i);
-                    return;
+        int real = 0;
+        for (MediaPlayer.TrackDescription t : tr) if (t.id >= 0) real++;
+        if (real < 2) return;
+        for (MediaPlayer.TrackDescription t : tr) {
+            if (t.id >= 0 && t.name != null && matchesLang(t.name, pref)) {
+                if (t.id != mp.getAudioTrack()) {
+                    mp.setAudioTrack(t.id);
+                    flash(Icon.AUDIO, "Audio: " + pref);
                 }
+                return;
             }
-        } catch (Exception ignored) {
         }
+    }
+
+    private void showAudio() {
+        if (mp == null) return;
+        final MediaPlayer.TrackDescription[] tr = mp.getAudioTracks();
+        if (tr == null || tr.length == 0) {
+            Ui.toast(this, "Audio tracks are not ready yet, try again in a moment");
+            return;
+        }
+        final List<MediaPlayer.TrackDescription> list = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        int cur = mp.getAudioTrack(), sel = -1;
+        for (MediaPlayer.TrackDescription t : tr) {
+            if (t.id < 0) continue;
+            if (t.id == cur) sel = list.size();
+            list.add(t);
+            labels.add(t.name == null || t.name.isEmpty() ? "Track " + list.size() : t.name);
+        }
+        final int count = list.size();
+        labels.add("Subtitles...");
+        labels.add("Audio sync (delay)...");
+        h.removeCallbacks(autoHide);
+        Ui.sheet(this, count > 1 ? "Audio (" + count + " tracks)" : "Audio", labels, sel, i -> {
+            if (i == count) { showSubtitles(); return; }
+            if (i == count + 1) { showDelay(true); return; }
+            MediaPlayer.TrackDescription t = list.get(i);
+            mp.setAudioTrack(t.id);
+            String lang = langOf(t.name == null ? "" : t.name);
+            if (!lang.isEmpty()) Store.get().put("lastAudio", lang);
+            flash(Icon.AUDIO, t.name == null ? "Audio " + (i + 1) : t.name);
+            scheduleHide();
+        });
     }
 
     private void findSubtitleFiles() {
         final String u = url;
-        if (u == null || !u.contains("/")) return;
+        if (u == null || u.startsWith("dm:") || !u.contains("/")) return;
         final String dir = u.substring(0, u.lastIndexOf('/') + 1);
         App.async(this, () -> Api.listDir(dir), list -> {
             if (!u.equals(url)) return;
@@ -819,76 +780,55 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private void showSubtitles() {
-        if (mp == null || !prepared) {
-            Ui.toast(this, "Please wait, video is loading...");
-            return;
-        }
-        MediaPlayer.TrackInfo[] tr;
-        try { tr = mp.getTrackInfo(); } catch (Exception e) { tr = new MediaPlayer.TrackInfo[0]; }
-        final List<Integer> emb = new ArrayList<>();
+        if (mp == null) return;
+        MediaPlayer.TrackDescription[] tr = mp.getSpuTracks();
+        final List<Integer> ids = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         labels.add("Off");
-        int sel = 0, cur = -1;
-        try { cur = mp.getSelectedTrack(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT); } catch (Exception ignored) { }
-        boolean anyOn = tvSubtitle.getVisibility() == View.VISIBLE || cues != null || cur >= 0;
-        for (int i = 0; i < tr.length; i++) {
-            int t = tr[i].getTrackType();
-            if (t != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT && t != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE) continue;
-            String info = fmtInfo(tr[i]);
-            labels.add("Built-in: " + langName(tr[i].getLanguage()) + (info.isEmpty() ? "" : "  (" + info + ")"));
-            if (i == cur && cues == null) sel = labels.size() - 1;
-            emb.add(i);
+        ids.add(-1);
+        int cur = mp.getSpuTrack(), sel = 0;
+        if (tr != null) {
+            for (MediaPlayer.TrackDescription t : tr) {
+                if (t.id < 0) continue;
+                if (t.id == cur) sel = labels.size();
+                labels.add(t.name == null || t.name.isEmpty() ? "Subtitle " + labels.size() : t.name);
+                ids.add(t.id);
+            }
         }
-        final int embCount = emb.size();
+        final int embedded = labels.size();
         for (Api.Entry e : extSubs) labels.add("File: " + e.name);
-        if (!anyOn) sel = 0;
-        if (labels.size() == 1) labels.add("(No subtitles found for this video)");
+        labels.add("Subtitle sync (delay)...");
+        final int syncIdx = labels.size() - 1;
         h.removeCallbacks(autoHide);
         Ui.sheet(this, "Subtitles", labels, sel, i -> {
-            if (i == 0) {
-                subtitlesOff();
-            } else if (i <= embCount) {
-                subtitlesOff();
-                try {
-                    mp.selectTrack(emb.get(i - 1));
-                    flash(Icon.SUBS, "Subtitles on");
-                } catch (Exception e) {
-                    Ui.toast(this, "This subtitle format is not supported here");
-                }
-            } else if (i - 1 - embCount < extSubs.size()) {
-                loadExternalSub(extSubs.get(i - 1 - embCount));
+            if (i == syncIdx) {
+                showDelay(false);
+            } else if (i < embedded) {
+                mp.setSpuTrack(ids.get(i));
+                flash(Icon.SUBS, i == 0 ? "Subtitles off" : "Subtitles on");
+            } else {
+                Api.Entry e = extSubs.get(i - embedded);
+                boolean ok = mp.addSlave(0, Uri.parse(Api.fixUrl(e.url)), true);
+                flash(Icon.SUBS, ok ? "Subtitle loaded" : "Could not load subtitle");
             }
             scheduleHide();
         });
     }
 
-    private void subtitlesOff() {
-        cues = null;
-        tvSubtitle.setText("");
-        tvSubtitle.setVisibility(View.GONE);
-        try {
-            int cur = mp.getSelectedTrack(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT);
-            if (cur >= 0) mp.deselectTrack(cur);
-        } catch (Exception ignored) {
+    private void showDelay(final boolean audio) {
+        final long[] steps = {-5000, -3000, -2000, -1000, -500, -250, 0, 250, 500, 1000, 2000, 3000, 5000};
+        long cur = (audio ? mp.getAudioDelay() : mp.getSpuDelay()) / 1000;
+        List<String> labels = new ArrayList<>();
+        int sel = -1;
+        for (int i = 0; i < steps.length; i++) {
+            long s = steps[i];
+            labels.add(s == 0 ? "No delay (0 ms)" : (s > 0 ? "+" : "") + s + " ms" + (s < 0 ? "  (earlier)" : "  (later)"));
+            if (s == cur) sel = i;
         }
-    }
-
-    private void loadExternalSub(final Api.Entry e) {
-        flash(Icon.SUBS, "Loading subtitle...");
-        App.async(this, () -> Srt.parse(Api.text(e.url)), list -> {
-            subtitlesOff();
-            if (list.isEmpty()) {
-                Ui.toast(this, "Subtitle file is empty or unsupported");
-                return;
-            }
-            cues = list;
-            flash(Icon.SUBS, "Subtitles on");
-        }, err -> Ui.toast(this, "Could not load subtitle"));
-    }
-
-    private float subtitleSize() {
-        int s = Store.get().integer("subSize", 1);
-        return s == 0 ? 15 : s == 2 ? 23 : s == 3 ? 27 : 19;
+        Ui.sheet(this, audio ? "Audio sync" : "Subtitle sync", labels, sel, i -> {
+            if (audio) mp.setAudioDelay(steps[i] * 1000); else mp.setSpuDelay(steps[i] * 1000);
+            flash(audio ? Icon.AUDIO : Icon.SUBS, (audio ? "Audio " : "Subtitle ") + (steps[i] > 0 ? "+" : "") + steps[i] + " ms");
+        });
     }
 
     // ---------------------------------------------------------------- speed / more
@@ -902,7 +842,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         }
         h.removeCallbacks(autoHide);
         Ui.sheet(this, "Playback speed", labels, sel, i -> {
-            applySpeed(SPEEDS[i]);
+            speed = SPEEDS[i];
+            if (mp != null) mp.setRate(speed);
+            tvSpeed.setText("Speed (" + trim(speed) + "x)");
             scheduleHide();
         });
     }
@@ -911,47 +853,36 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         return f == (int) f ? String.valueOf((int) f) : String.valueOf(f);
     }
 
-    private void applySpeed(float s) {
-        speed = s;
-        tvSpeed.setText("Speed (" + trim(s) + "x)");
-        if (mp == null || !prepared || Build.VERSION.SDK_INT < 23) return;
-        try {
-            boolean playing = mp.isPlaying();
-            mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(s));
-            if (!playing) mp.pause();
-            updatePlayIcon();
-        } catch (Exception e) {
-            Ui.toast(this, "Speed change not supported for this file");
-        }
-    }
-
     private void showMore() {
         List<String> labels = new ArrayList<>();
-        labels.add("Open in VLC / MX Player");
+        labels.add("Open in VLC app");
         labels.add("Download this video");
         labels.add("Sleep timer" + (sleepAt > 0 ? "  (" + Math.max(1, (sleepAt - System.currentTimeMillis()) / 60000) + " min left)" : ""));
-        labels.add("Subtitle size");
+        labels.add("Audio sync (delay)");
+        labels.add("Subtitle sync (delay)");
+        labels.add("Decoder: " + (Store.get().integer("hw", 0) == 0 ? "Hardware (switch to Software)" : "Software (switch to Hardware)"));
         labels.add("Rotate screen");
         h.removeCallbacks(autoHide);
         Ui.sheet(this, "More", labels, -1, i -> {
             if (i == 0) {
-                if (mp != null && prepared && mp.isPlaying()) togglePlay();
+                if (mp != null && mp.isPlaying()) togglePlay();
                 openExternal(this, url, title);
             } else if (i == 1) {
-                DetailActivity.download(this, url, title);
+                if (url.startsWith("dm:")) Ui.toast(this, "Already downloaded");
+                else DetailActivity.download(this, url, title);
             } else if (i == 2) {
                 showSleep();
             } else if (i == 3) {
-                List<String> s = new ArrayList<>();
-                s.add("Small");
-                s.add("Medium");
-                s.add("Large");
-                s.add("Extra large");
-                Ui.sheet(this, "Subtitle size", s, Store.get().integer("subSize", 1), k -> {
-                    Store.get().put("subSize", k);
-                    tvSubtitle.setTextSize(subtitleSize());
-                });
+                showDelay(true);
             } else if (i == 4) {
+                showDelay(false);
+            } else if (i == 5) {
+                int hw = Store.get().integer("hw", 0) == 0 ? 1 : 0;
+                Store.get().put("hw", hw);
+                resumePos = mp != null ? mp.getTime() : resumePos;
+                startItem();
+                Ui.toast(this, hw == 0 ? "Hardware decoder on" : "Software decoder on (use it if video looks broken)");
+            } else if (i == 6) {
                 boolean land = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
                 setRequestedOrientation(land ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             }
@@ -971,6 +902,28 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     // ---------------------------------------------------------------- gestures
 
+    private float volumeLevel() {
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        if (cur >= max && mpVolume > 100) return mpVolume;
+        return cur * 100f / Math.max(1, max);
+    }
+
+    private void setVolumeLevel(float level) {
+        boolean boost = Store.get().bool("boost", true);
+        level = Math.max(0, Math.min(boost ? 200 : 100, level));
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (level <= 100) {
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(level / 100f * max), 0);
+            mpVolume = 100;
+        } else {
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0);
+            mpVolume = Math.round(level);
+        }
+        if (mp != null) mp.setVolume(mpVolume);
+        flash(Icon.VOLUME, "Volume  " + Math.round(level) + "%" + (level > 100 ? "  (boost)" : ""));
+    }
+
     private void onGesture(MotionEvent e) {
         if (locked || inPip) return;
         int W = root.getWidth(), H = root.getHeight();
@@ -984,15 +937,15 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     try { br = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS) / 255f; } catch (Exception ex) { br = 0.5f; }
                 }
                 gBright = br;
-                gVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-                gPos = mp != null && prepared ? mp.getCurrentPosition() : 0;
+                gVolLevel = volumeLevel();
+                gPos = mp != null ? mp.getTime() : 0;
                 break;
             case MotionEvent.ACTION_MOVE: {
                 float dx = e.getX() - gx, dy = e.getY() - gy;
                 if (gMode == G_NONE) {
-                    if (gy < Ui.dp(60) || gy > H - Ui.dp(40)) return; // leave system gesture edges alone
+                    if (gy < Ui.dp(60) || gy > H - Ui.dp(40)) return;
                     if (Math.abs(dy) > Ui.dp(22) && Math.abs(dy) > Math.abs(dx) * 1.4f) gMode = gx < W / 2f ? G_BRIGHT : G_VOL;
-                    else if (Math.abs(dx) > Ui.dp(28) && prepared) gMode = G_SEEK;
+                    else if (Math.abs(dx) > Ui.dp(28) && duration > 0) gMode = G_SEEK;
                 }
                 if (gMode == G_BRIGHT) {
                     float b = Math.max(0.02f, Math.min(1f, gBright - dy / (H * 0.8f)));
@@ -1001,10 +954,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
                     getWindow().setAttributes(lp);
                     flash(Icon.SUN, "Brightness  " + Math.round(b * 100) + "%");
                 } else if (gMode == G_VOL) {
-                    int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-                    int v = Math.max(0, Math.min(max, gVol + Math.round(-dy / (H * 0.7f) * max)));
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0);
-                    flash(Icon.VOLUME, "Volume  " + Math.round(v * 100f / max) + "%");
+                    setVolumeLevel(gVolLevel - dy / (H * 0.7f) * 100f);
                 } else if (gMode == G_SEEK) {
                     long range = Math.min(Math.max(duration, 60000), 240000);
                     gTarget = Math.max(0, Math.min(duration, gPos + (long) (dx / W * range)));
@@ -1015,7 +965,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                if (gMode == G_SEEK && mp != null && prepared) mp.seekTo((int) gTarget);
+                if (gMode == G_SEEK && mp != null) mp.setTime(gTarget);
                 gMode = G_NONE;
                 break;
             default: break;
@@ -1027,10 +977,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private void enterPip() {
         if (Build.VERSION.SDK_INT < 26) return;
         try {
-            int w = videoW > 0 ? videoW : 16, hh = videoH > 0 ? videoH : 9;
-            float r = w / (float) hh;
-            if (r > 2.39f) { w = 239; hh = 100; } else if (r < 0.42f) { w = 42; hh = 100; }
-            enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(w, hh)).build());
+            enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build());
         } catch (Exception e) {
             Ui.toast(this, "Picture-in-picture is not available");
         }
@@ -1039,7 +986,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (Store.get().bool("autopip", true) && mp != null && prepared && mp.isPlaying()) enterPip();
+        if (Store.get().bool("autopip", true) && mp != null && mp.isPlaying()) enterPip();
     }
 
     @Override
@@ -1055,12 +1002,20 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (mp == null) return;
+        mp.attachViews(videoLayout, null, true, false);
+        attached = true;
+        startItem();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         boolean pip = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
-        if (!pip && mp != null && prepared && mp.isPlaying()) {
+        if (!pip && mp != null && mp.isPlaying()) {
             mp.pause();
-            wantPlay = true;
             updatePlayIcon();
         }
         saveProgress();
@@ -1070,9 +1025,8 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     protected void onResume() {
         super.onResume();
         hideSystemUi();
-        if (mp != null && prepared && wantPlay && !mp.isPlaying()) {
-            mp.start();
-            updatePlayIcon();
+        if (mp != null && started && wantPlay && !mp.isPlaying() && !ended) {
+            mp.play();
             scheduleHide();
         }
     }
@@ -1080,14 +1034,32 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     @Override
     protected void onStop() {
         super.onStop();
-        if (inPip) finish(); // PiP window was closed
+        saveProgress();
+        if (mp != null) {
+            long t = mp.getTime();
+            if (t > 0 && !ended) resumePos = t;
+            mp.stop();
+            mp.detachViews();
+        }
+        attached = false;
+        started = false;
+        h.removeCallbacks(tick);
+        if (inPip) finish();
     }
 
     @Override
     protected void onDestroy() {
-        saveProgress();
-        release();
         h.removeCallbacksAndMessages(null);
+        if (mp != null) {
+            mp.setEventListener(null);
+            mp.release();
+            mp = null;
+        }
+        if (vlc != null) {
+            vlc.release();
+            vlc = null;
+        }
+        closePfd();
         super.onDestroy();
     }
 
